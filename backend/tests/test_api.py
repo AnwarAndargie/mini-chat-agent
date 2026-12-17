@@ -1,0 +1,85 @@
+"""HTTP layer: auth middleware and the SSE chat endpoint."""
+
+from __future__ import annotations
+
+import json
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.middleware import auth_middleware
+from app.routers import chat as chat_router
+
+USER_ID = uuid4()
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    def fake_verify(token: str):
+        if token == "good-token":
+            return {"id": USER_ID, "email": "user@example.com"}, None
+        return None, "Invalid token"
+
+    monkeypatch.setattr(auth_middleware, "verify_supabase_token", fake_verify)
+    return TestClient(app)
+
+
+def test_root_is_public(client: TestClient):
+    assert client.get("/").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("headers", "detail"),
+    [
+        ({}, "Missing authorization header"),
+        ({"Authorization": "Token abc"}, "Invalid authorization header format. Expected: Bearer <token>"),
+        ({"Authorization": "Bearer bad-token"}, "Invalid or expired token"),
+    ],
+)
+def test_chat_requires_valid_bearer_token(client: TestClient, headers: dict, detail: str):
+    res = client.get("/chat/conversations", headers=headers)
+    assert res.status_code == 401
+    assert res.json() == {"detail": detail}
+
+
+def test_stream_endpoint_emits_sse_events(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    seen = {}
+
+    async def fake_stream(user_id, content, conversation_id, access_token):
+        seen.update(user_id=user_id, content=content, token=access_token)
+        yield {"type": "tool_start", "tool": "tavily_web_search"}
+        yield {"type": "chunk", "content": "Hi"}
+        yield {"type": "done", "conversation_id": "c1", "message_id": "m1", "message": {"content": "Hi"}}
+
+    monkeypatch.setattr(chat_router.chat_service, "send_message_stream", fake_stream)
+
+    res = client.post(
+        "/chat/message/stream",
+        json={"message": "hello"},
+        headers={"Authorization": "Bearer good-token"},
+    )
+
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/event-stream")
+    events = [json.loads(line[len("data: "):]) for line in res.text.split("\n\n") if line.startswith("data: ")]
+    assert [e["type"] for e in events] == ["tool_start", "chunk", "done"]
+    assert seen == {"user_id": USER_ID, "content": "hello", "token": "good-token"}
+
+
+def test_stream_endpoint_reports_missing_conversation(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    async def fake_stream(**kwargs):
+        raise ValueError("Conversation not found or access denied")
+        yield  # pragma: no cover - makes this an async generator
+
+    monkeypatch.setattr(chat_router.chat_service, "send_message_stream", fake_stream)
+
+    res = client.post(
+        "/chat/message/stream",
+        json={"message": "hello", "conversation_id": str(uuid4())},
+        headers={"Authorization": "Bearer good-token"},
+    )
+
+    assert '"type": "error"' in res.text
+    assert "not found" in res.text
