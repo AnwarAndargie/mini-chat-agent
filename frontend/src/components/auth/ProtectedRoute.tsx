@@ -1,5 +1,5 @@
 import { Navigate, useLocation } from "react-router-dom"
-import { useAuth } from "@/state/AuthContext"
+import { useAuth } from "@/state/auth-context"
 
 interface ProtectedRouteProps {
   children: React.ReactNode

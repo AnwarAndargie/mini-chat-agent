@@ -13,7 +13,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { CheckCircle2, KeyRound, Loader2, Mail, User } from "lucide-react"
-import { useAuth } from "@/state/AuthContext"
+import { useAuth } from "@/state/auth-context"
 
 const formSchema = z.object({
     fullName: z.string().min(2, {

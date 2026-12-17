@@ -95,14 +95,8 @@ export async function streamMessage(
     let buffer = "";
 
     try {
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            // Artificial delay to make streaming smoother/visible
-            await new Promise((resolve) => setTimeout(resolve, 15));
-
-            buffer += decoder.decode(value, { stream: true });
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+            buffer += decoder.decode(chunk.value, { stream: true });
             const parts = buffer.split("\n\n");
             buffer = parts.pop() ?? "";
 

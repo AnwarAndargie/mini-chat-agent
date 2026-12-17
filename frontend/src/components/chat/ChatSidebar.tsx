@@ -18,8 +18,8 @@ import {
     MoreHorizontal,
     Plus,
 } from "lucide-react"
-import { useAuth } from "@/state/AuthContext"
-import { useChat } from "@/state/ChatContext"
+import { useAuth } from "@/state/auth-context"
+import { useChat } from "@/state/chat-context"
 
 interface ChatSidebarProps extends React.HTMLAttributes<HTMLDivElement> { }
 

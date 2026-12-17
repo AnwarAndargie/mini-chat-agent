@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import { Card } from "@/components/ui/card"
 import { SignInForm } from "@/components/auth/SignInForm"
 import { SignUpForm } from "@/components/auth/SignUpForm"
-import { useAuth } from "@/state/AuthContext"
+import { useAuth } from "@/state/auth-context"
 
 export default function AuthPage() {
     const { isAuthenticated, isLoading, clearSuccessMessage } = useAuth()
