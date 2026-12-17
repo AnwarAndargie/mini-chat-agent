@@ -22,6 +22,7 @@ TOOL_END = {
     "duration_ms": 12,
 }
 STORED_CALL = {k: v for k, v in TOOL_END.items() if k != "type"}
+USAGE = {"type": "usage", "model": "claude-opus-5-5", "input_tokens": 100, "output_tokens": 20}
 _ids = itertools.count(1)
 
 
@@ -81,22 +82,20 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Store:
 
 @pytest.fixture
 def agent_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """Scripted agent: records its input and streams a tool call plus two tokens."""
+    """Scripted agent: records its input and streams a tool call, token usage and two tokens."""
     calls: list[dict[str, Any]] = []
 
     async def fake_stream(user_message, chat_history=None):
         calls.append({"input": user_message, "history": list(chat_history or [])})
         yield {"type": "tool_start", "id": "c1", "tool": "get_trending_terms"}
+        yield USAGE
         yield TOOL_END
         yield {"type": "token", "content": "Hello"}
         yield {"type": "token", "content": " there"}
-
-    async def fake_invoke(user_message, chat_history=None):
-        calls.append({"input": user_message, "history": list(chat_history or [])})
-        return "Hello there", [TOOL_END]
+        yield USAGE
 
     monkeypatch.setattr(chat_service, "stream_agent_async", fake_stream)
-    monkeypatch.setattr(chat_service, "invoke_agent_async", fake_invoke)
+    monkeypatch.setattr(chat_service.settings, "llm_provider", "anthropic")
     return calls
 
 
@@ -128,7 +127,18 @@ async def test_stream_passes_prior_turns_without_the_current_message(store, agen
     done = events[-1]
     assert done["message"]["content"] == "Hello there"
     assert done["message"]["tool_calls"] == [STORED_CALL]
-    assert done["message"]["metadata"] == {"tools_used": ["get_trending_terms"]}
+    assert done["message"]["metadata"]["tools_used"] == ["get_trending_terms"]
+    metrics = done["metrics"]
+    assert done["message"]["metadata"]["metrics"] == metrics
+    assert {k: metrics[k] for k in ("provider", "model", "model_calls", "input_tokens", "output_tokens")} == {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "model_calls": 2,
+        "input_tokens": 200,
+        "output_tokens": 40,
+    }
+    assert (metrics["tool_calls"], metrics["tool_errors"]) == (1, 0)
+    assert 0 <= metrics["time_to_first_token_ms"] <= metrics["latency_ms"]
     assert [m["role"] for m in store.messages] == ["user", "assistant", "user", "assistant"]
 
 
@@ -139,6 +149,7 @@ async def test_new_conversation_gets_title_and_empty_history(store, agent_calls)
     assert result["conversation_created"] is True
     assert result["message"]["content"] == "Hello there"
     assert result["message"]["tool_calls"] == [STORED_CALL]
+    assert result["metrics"]["tool_calls"] == 1
     assert store.conversations[str(result["conversation_id"])]["title"] == "What is trending?"
 
 
@@ -148,6 +159,19 @@ async def test_other_users_conversation_is_rejected(store, agent_calls):
     with pytest.raises(ValueError, match="not found or access denied"):
         await chat_service.send_message(USER_ID, "hi", UUID(conv["id"]), access_token="tok")
     assert agent_calls == []
+
+
+async def test_agent_failure_still_saves_a_reply(store, monkeypatch):
+    async def broken_stream(user_message, chat_history=None):
+        yield {"type": "token", "content": "Partial"}
+        raise RuntimeError("provider exploded")
+
+    monkeypatch.setattr(chat_service, "stream_agent_async", broken_stream)
+
+    events = [e async for e in chat_service.send_message_stream(USER_ID, "hi", None, access_token="tok")]
+
+    assert [e["type"] for e in events] == ["chunk", "chunk", "done"]
+    assert events[-1]["message"]["content"] == "Something went wrong while answering. Please try again."
 
 
 async def test_requires_token_and_content(store, agent_calls):

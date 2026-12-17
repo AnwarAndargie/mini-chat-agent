@@ -52,6 +52,14 @@ class ScriptedChatModel(GenericFakeChatModel):
                     ],
                 )
             )
+        # Providers report token usage on the last chunk.
+        chunks.append(
+            AIMessageChunk(
+                content="",
+                usage_metadata={"input_tokens": 40, "output_tokens": 8, "total_tokens": 48},
+                response_metadata={"model_name": "gemini-test"},
+            )
+        )
         for chunk in chunks:
             generation = ChatGenerationChunk(message=chunk)
             if run_manager:
@@ -118,9 +126,12 @@ async def test_gemini_graph_runs_tool_then_streams_answer(trends_calls):
     events = [e async for e in gemini_agent.stream_gemini("What's trending in the UK?", [], llm=model)]
 
     assert trends_calls == ["GB"]
-    assert events[0] == {"type": "tool_start", "id": "call_1", "tool": "get_trending_terms"}
-    assert events[1]["type"] == "tool_end"
-    assert events[1]["sources"] == [{"title": "Final report", "url": "https://bbc.test/1"}]
+    usage = {"type": "usage", "model": "gemini-test", "input_tokens": 40, "output_tokens": 8}
+    assert [e["type"] for e in events[:3]] == ["usage", "tool_start", "tool_end"]
+    assert events[0] == usage
+    assert events[1] == {"type": "tool_start", "id": "call_1", "tool": "get_trending_terms"}
+    assert events[2]["sources"] == [{"title": "Final report", "url": "https://bbc.test/1"}]
+    assert events[-1] == usage  # the answering call's usage arrives after its text
     assert text_of(events) == "The cup final is trending."
     assert model.bound_tools[0]["function"]["name"] == "get_trending_terms"
     # The second model call sees the tool result.

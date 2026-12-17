@@ -18,8 +18,9 @@ Stream (POST /chat/message/stream) returns Server-Sent Events (text/event-stream
   - {"type": "tool_start", "id": "...", "tool": "..."}
   - {"type": "tool_end", "id": "...", "tool": "...", "input": {...}, "is_error": false,
      "sources": [{"title", "url", "publisher"?, "published"?}], "duration_ms": 0}
-  - {"type": "done", "conversation_id": "...", "message_id": "...", "message": {...}}
-  - {"type": "error", "detail": "..."}   (on failure)
+  - {"type": "done", "conversation_id": "...", "conversation_created": bool, "message_id": "...",
+     "message": {...}, "metrics": {...}}   (metrics: see TurnMetricsResponse)
+  - {"type": "error", "detail": "...", "request_id": "..."}   (on failure)
   Frontend: fetch(..., { body: JSON.stringify({message, conversation_id}) }) then read response.body
   with getReader() and parse "data: " lines as JSON.
 """
@@ -73,6 +74,20 @@ class ToolCallResponse(BaseModel):
     duration_ms: int | None = None
 
 
+class TurnMetricsResponse(BaseModel):
+    """How one assistant turn ran: latency, tokens and tool use."""
+
+    provider: str
+    model: str | None = None
+    latency_ms: int
+    time_to_first_token_ms: int | None = None
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+
+
 class MessageResponse(BaseModel):
     """Single message in API responses."""
 
@@ -85,6 +100,7 @@ class MessageResponse(BaseModel):
     tool_calls: list[ToolCallResponse] | None = Field(
         default=None, description="Tool calls behind this reply, with their sources (assistant only)"
     )
+    metrics: TurnMetricsResponse | None = Field(default=None, description="How the reply ran (assistant only)")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -94,6 +110,7 @@ class SendMessageResponse(BaseModel):
 
     conversation_id: UUID
     message: MessageResponse = Field(..., description="The assistant's reply")
+    conversation_created: bool = False
 
 
 class ConversationResponse(BaseModel):

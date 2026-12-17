@@ -95,6 +95,10 @@ async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnt
     assert end["duration_ms"] >= 0
     assert text_of(events) == "The cup final is trending."
     assert trends_calls == ["GB"]  # "UK" normalized to the ISO code
+    # One usage event per model call, for the turn's metrics.
+    assert [e for e in events if e["type"] == "usage"] == 2 * [
+        {"type": "usage", "model": "claude-opus-5-5", "input_tokens": 12, "output_tokens": 20}
+    ]
 
     second = claude_api.requests[1]["messages"]
     assert second[0] == {"role": "user", "content": "What's trending in the UK?"}

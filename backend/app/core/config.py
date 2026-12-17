@@ -69,8 +69,9 @@ class Settings(BaseSettings):
     agent_max_iterations: int = 10
     agent_timeout_seconds: int = 60
 
-    # Logging
+    # Logging: level, and "text" (readable, for development) or "json" (one object per line)
     log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
 
     model_config = SettingsConfigDict(
         env_file=".env",

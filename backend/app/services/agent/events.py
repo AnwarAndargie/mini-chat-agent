@@ -6,6 +6,10 @@ Events an agent turn emits, shared by every LLM provider.
     {"type": "tool_end", "id": "...", "tool": "<name>",      the tool finished
      "input": {...}, "is_error": bool, "sources": [...],
      "duration_ms": int}
+    {"type": "usage", "model": "...",                        one model call's token usage
+     "input_tokens": int, "output_tokens": int}
+
+Usage events are for metrics; the chat service does not forward them to the client.
 """
 
 from __future__ import annotations
@@ -35,3 +39,7 @@ def tool_end(call_id: str, tool: str, arguments: Any, output: ToolOutput, durati
         "sources": [s.to_dict() for s in output.sources],
         "duration_ms": duration_ms,
     }
+
+
+def usage(model: str, input_tokens: int, output_tokens: int) -> AgentEvent:
+    return {"type": "usage", "model": model, "input_tokens": input_tokens, "output_tokens": output_tokens}

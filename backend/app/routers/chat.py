@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
+from app.core.logging import request_id_var
 from app.middleware import get_current_user
 from app.schemas.chat import (
     ConversationListResponse,
@@ -24,11 +25,10 @@ router = APIRouter()
 
 
 def _message_to_response(msg: dict) -> MessageResponse:
-    """Map DB message dict to MessageResponse (handles snake_case from Supabase)."""
-    metadata = msg.get("metadata") or {}
-    tools_used = metadata.get("tools_used") if isinstance(metadata, dict) else None
-    if tools_used is not None and not isinstance(tools_used, list):
-        tools_used = None
+    """Map a stored message to MessageResponse; malformed optional fields are dropped, not fatal."""
+    metadata = msg.get("metadata") if isinstance(msg.get("metadata"), dict) else {}
+    tools_used = metadata.get("tools_used")
+    metrics = metadata.get("metrics")
     tool_calls = msg.get("tool_calls")
     return MessageResponse(
         id=msg["id"],
@@ -36,9 +36,15 @@ def _message_to_response(msg: dict) -> MessageResponse:
         role=msg["role"],
         content=msg["content"],
         timestamp=msg["timestamp"],
-        tools_used=tools_used,
+        tools_used=tools_used if isinstance(tools_used, list) else None,
         tool_calls=tool_calls if isinstance(tool_calls, list) else None,
+        metrics=metrics if isinstance(metrics, dict) else None,
     )
+
+
+def _sse(event: dict) -> str:
+    """One Server-Sent Event carrying the event as JSON."""
+    return f"data: {json.dumps(event, default=str)}\n\n"
 
 
 def _conversation_to_response(conv: dict) -> ConversationResponse:
@@ -96,6 +102,7 @@ async def send_message(
     return SendMessageResponse(
         conversation_id=result["conversation_id"],
         message=_message_to_response(result["message"]),
+        conversation_created=result["conversation_created"],
     )
 
 
@@ -121,17 +128,20 @@ async def send_message_stream(
                 conversation_id=body.conversation_id,
                 access_token=access_token,
             ):
-                # SSE: "data: " + JSON + "\n\n"
-                payload = json.dumps(event, default=str)
-                yield f"data: {payload}\n\n"
+                yield _sse(event)
         except ValueError as e:
-            err = str(e).lower()
-            if "access token" in err:
-                yield f"data: {json.dumps({'type': 'error', 'detail': 'Not authenticated'})}\n\n"
-            elif "not found" in err or "access denied" in err:
-                yield f"data: {json.dumps({'type': 'error', 'detail': str(e)})}\n\n"
-            else:
-                yield f"data: {json.dumps({'type': 'error', 'detail': str(e)})}\n\n"
+            detail = "Not authenticated" if "access token" in str(e).lower() else str(e)
+            yield _sse({"type": "error", "detail": detail, "request_id": request_id_var.get()})
+        except Exception:
+            # Headers are already sent, so the failure is reported in the stream.
+            logger.exception("Chat stream failed")
+            yield _sse(
+                {
+                    "type": "error",
+                    "detail": "Something went wrong. Please try again.",
+                    "request_id": request_id_var.get(),
+                }
+            )
 
     return StreamingResponse(
         event_stream(),

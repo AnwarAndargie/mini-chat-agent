@@ -192,15 +192,8 @@ async def stream_claude(
                 continue
 
             steps += 1
-            usage = response.usage
-            logger.info(
-                "claude step %d: model=%s stop=%s in=%s out=%s",
-                steps,
-                response.model,
-                response.stop_reason,
-                usage.input_tokens,
-                usage.output_tokens,
-            )
+            logger.debug("claude step %d: model=%s stop=%s", steps, response.model, response.stop_reason)
+            yield events.usage(response.model, response.usage.input_tokens, response.usage.output_tokens)
 
             # Refusal: whatever streamed is final. Check before reading content.
             if response.stop_reason == "refusal":

@@ -22,3 +22,13 @@ ruff check . && ruff format --check . && pytest
 - `POST /chat/message`, `POST /chat/message/stream` (SSE)
 - `GET /chat/conversations`, `GET /chat/conversations/{conversation_id}/messages`
 - `GET /health/live` (liveness), `GET /health` (dependency status)
+
+## Observability
+
+- `X-Request-ID`: accepted from the caller when it is a safe token (letters, digits, `._:-`, up to 128
+  characters), generated otherwise; on every log line and in every response, including SSE `error` events.
+- `LOG_LEVEL` and `LOG_FORMAT` (`text` or `json`). One access line per request (liveness probes excluded) with
+  status and duration; for a stream, the duration covers the whole stream.
+- Turn metrics (`app/services/turn_metrics.py`) are built from the agent's events: latency, time to first token,
+  model calls, input and output tokens, tool calls and tool errors. They are logged as `turn complete`, stored in
+  the assistant message's metadata and returned in the `done` event and the messages API.

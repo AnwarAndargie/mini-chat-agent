@@ -5,13 +5,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 
 from app.core import settings
-from app.middleware import AuthMiddleware
+from app.core.logging import configure_logging
+from app.middleware import REQUEST_ID_HEADER, AuthMiddleware, RequestContextMiddleware
 from app.routers import auth, chat, health
+
+configure_logging(settings.log_level, settings.log_format)
 
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
-    description="LangChain ReAct Chatbot API with Supabase, Google Trends MCP, and Tavily",
+    description="Tool-using chat agent API (Claude or Gemini) with Supabase, a news & trends MCP server and Tavily",
 )
 
 
@@ -49,7 +52,11 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[REQUEST_ID_HEADER],
 )
+
+# Request id and access log (outermost: every response, CORS and 401s included, carries the id)
+app.add_middleware(RequestContextMiddleware)
 
 # Include routers
 app.include_router(health.router, prefix="/health", tags=["health"])

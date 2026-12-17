@@ -129,3 +129,21 @@ def test_stream_endpoint_reports_missing_conversation(client: TestClient, monkey
 
     assert '"type": "error"' in res.text
     assert "not found" in res.text
+
+
+def test_stream_endpoint_reports_unexpected_errors_with_request_id(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    async def fake_stream(**kwargs):
+        yield {"type": "chunk", "content": "Hi"}
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(chat_router.chat_service, "send_message_stream", fake_stream)
+
+    res = client.post(
+        "/chat/message/stream",
+        json={"message": "hello"},
+        headers={"Authorization": "Bearer good-token", "X-Request-ID": "req-42"},
+    )
+
+    events = [json.loads(line[len("data: ") :]) for line in res.text.split("\n\n") if line.startswith("data: ")]
+    assert events[-1] == {"type": "error", "detail": "Something went wrong. Please try again.", "request_id": "req-42"}
+    assert "database went away" not in res.text

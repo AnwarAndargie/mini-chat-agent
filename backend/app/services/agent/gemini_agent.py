@@ -83,6 +83,9 @@ def build_graph(llm: Any, tools: Sequence[AgentTool]) -> Any:
 
     async def call_model(state: MessagesState) -> dict[str, Any]:
         response = await model.ainvoke([system, *state["messages"]])
+        if usage := getattr(response, "usage_metadata", None):
+            model_name = response.response_metadata.get("model_name") or settings.gemini_model
+            get_stream_writer()(events.usage(model_name, usage["input_tokens"], usage["output_tokens"]))
         return {"messages": [response]}
 
     async def call_tools(state: MessagesState) -> dict[str, Any]:
