@@ -43,3 +43,13 @@ ruff check . && ruff format --check . && pytest
 - Turn metrics (`app/services/turn_metrics.py`) are built from the agent's events: latency, time to first token,
   model calls, input and output tokens, tool calls and tool errors. They are logged as `turn complete`, stored in
   the assistant message's metadata and returned in the `done` event and the messages API.
+
+## Evals
+
+`evals/` scores the agent on a golden dataset: tool choice, tool arguments, citations that point only at URLs a
+tool returned, expected answer content, tool errors and a tool-call budget, plus an optional LLM judge for
+grounding. See [evals/README.md](evals/README.md).
+
+```bash
+python -m evals.run --category trends     # real agent turns: costs model and API calls
+```

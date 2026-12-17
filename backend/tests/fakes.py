@@ -98,6 +98,22 @@ class FakeAnthropicAPI:
     def stream(self, body: bytes) -> None:
         self.responses.append(lambda: httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"}))
 
+    def message(
+        self, content: list[dict[str, Any]], stop_reason: str = "end_turn", model: str = "claude-opus-5-5"
+    ) -> None:
+        """A non-streamed Messages API response."""
+        payload = {
+            "id": "msg_test",
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": content,
+            "stop_reason": stop_reason,
+            "stop_sequence": None,
+            "usage": {"input_tokens": 50, "output_tokens": 10},
+        }
+        self.responses.append(lambda: httpx2.Response(200, json=payload))
+
     def error(self, status: int, error_type: str, message: str = "error") -> None:
         payload = {"type": "error", "error": {"type": error_type, "message": message}}
         self.responses.append(lambda: httpx2.Response(status, json=payload))

@@ -13,6 +13,7 @@ __pycache__/
 
 # Not needed at runtime
 tests/
+evals/
 requirements-dev.txt
 pyproject.toml
 README.md

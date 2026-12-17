@@ -5,3 +5,6 @@ __pycache__/
 # Environment variables
 .env
 venv/
+
+# Eval reports
+evals/reports/
