@@ -25,7 +25,7 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class SendMessageRequest(BaseModel):
@@ -60,8 +60,7 @@ class MessageResponse(BaseModel):
     timestamp: datetime
     tools_used: Optional[List[str]] = Field(default=None, description="Tools used for this reply (assistant only)")
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class SendMessageResponse(BaseModel):
@@ -79,8 +78,7 @@ class ConversationResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ConversationListResponse(BaseModel):

@@ -4,7 +4,7 @@ from typing import Optional, Tuple
 from uuid import UUID
 
 from app.core import settings
-from app.services.db.supabase_client import get_supabase_client, get_supabase_admin_client
+from app.services.db.supabase_client import get_supabase_client
 
 
 class AuthRateLimitError(Exception):
@@ -129,25 +129,6 @@ def verify_supabase_token(token: str) -> Tuple[Optional[dict], Optional[str]]:
             
     except Exception as e:
         return None, f"Token verification failed: {str(e)}"
-
-
-def get_user_by_id(user_id: UUID) -> Optional[dict]:
-    """
-    Get user information by ID using admin client
-    
-    Args:
-        user_id: User UUID
-        
-    Returns:
-        User dictionary or None if not found
-    """
-    try:
-        admin_client = get_supabase_admin_client()
-        # Note: This requires admin access. In production, use Supabase Admin API
-        # For now, we'll rely on auth.get_user() which requires a valid token
-        return None
-    except Exception as e:
-        return None
 
 
 def signout_user(token: str) -> bool:

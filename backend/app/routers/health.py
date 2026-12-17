@@ -28,7 +28,7 @@ async def health_check() -> Dict[str, Any]:
     try:
         client = get_supabase_client()
         # Simple query to test connection
-        result = client.table("conversations").select("id").limit(1).execute()
+        client.table("conversations").select("id").limit(1).execute()
         health_status["dependencies"]["supabase"] = {
             "status": "connected",
             "url": settings.supabase_url

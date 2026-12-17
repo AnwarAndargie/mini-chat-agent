@@ -192,20 +192,16 @@ async def _call_mcp_tool_async(
 
     payload = _jsonrpc_request("tools/call", {"name": tool_name, "arguments": arguments})
     headers = _auth_headers(session_id=session_id)
-
-    last_exc: Optional[Exception] = None
     for attempt in range(max_retries + 1):
         try:
             async with httpx.AsyncClient(timeout=float(timeout), follow_redirects=True) as client:
                 resp = await client.post(url, json=payload, headers=headers)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as e:
-            last_exc = e
             logger.warning("MCP connection attempt %s failed: %s", attempt + 1, str(e)[:200])
             if attempt < max_retries:
                 await asyncio.sleep(0.5 * (attempt + 1))
             continue
         except Exception as e:
-            last_exc = e
             logger.warning("MCP request failed: %s", str(e)[:200])
             return {
                 "data": None,
