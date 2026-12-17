@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Secrets are never baked into the image; VITE_API_URL is passed as a build arg.
+.env
+.env.*
+!.env.example
+
+Dockerfile
+.dockerignore
+README.md

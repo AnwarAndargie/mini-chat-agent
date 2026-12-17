@@ -1,0 +1,23 @@
+# Development override: hot reload for the backend and the Vite dev server.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# After changing package.json, add -V so the node_modules volume is rebuilt.
+
+services:
+  backend:
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    volumes:
+      - ./backend/app:/app/app
+
+  frontend:
+    build:
+      target: dev
+    ports: !override
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      # Keep the image's node_modules instead of the host's.
+      - /app/node_modules
+
+  google-trends-mcp:
+    ports:
+      - "9000:8080"

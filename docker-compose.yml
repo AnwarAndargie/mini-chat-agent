@@ -1,66 +1,43 @@
+# Production-like stack: built images, no source mounts.
+#   docker compose up --build
+# For hot reload during development, layer on the dev override:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+
 services:
   backend:
     build:
       context: ./backend
-      dockerfile: Dockerfile
-    container_name: langchain-chatbot-backend
+    env_file:
+      - ./backend/.env
+    environment:
+      MCP_URL: http://google-trends-mcp:8080
     ports:
       - "8000:8000"
-    env_file:
-      - .env
-    volumes:
-      - ./backend:/app
     depends_on:
-      - google-trends-mcp
-    environment:
-      - MCP_URL=http://google-trends-mcp:8080
-    networks:
-      - chatbot-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+      google-trends-mcp:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
-    container_name: langchain-chatbot-frontend
+      target: runtime
+      args:
+        # Inlined into the bundle at build time: the URL the browser uses to reach the API.
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
     ports:
-      - "5173:5173"
-    env_file:
-      - .env
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
+      - "5173:8080"
     depends_on:
-      backend:
-        condition: service_healthy
-    networks:
-      - chatbot-network
+      - backend
     restart: unless-stopped
 
   google-trends-mcp:
-    build: ./google-news-trends-mcp
-    container_name: google-trends-mcp
-    ports:
-      - "9000:8080"
-    networks:
-      - chatbot-network
-    restart: unless-stopped
+    build:
+      context: ./google-news-trends-mcp
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/healthz"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 30s
-
-networks:
-  chatbot-network:
-    driver: bridge
-
-volumes:
-  postgres_data:
+    restart: unless-stopped

@@ -8,10 +8,6 @@ frontend/dist/
 __pycache__/
 *.py[cod]
 
-# Docker
-*.dockerignore
-Dockerfile
-
 # Environment variables (keep .env.example for setup instructions)
 .env
 .env.*
