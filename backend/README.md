@@ -1,17 +1,24 @@
 # Backend
 
-FastAPI API and LangChain agent (Gemini) with Tavily and Google Trends MCP tools.
+FastAPI API and a tool-using chat agent that runs on Claude (Anthropic SDK) or Gemini (LangChain), with Tavily web search and the Google News & Trends MCP server as tools.
 
 ## Run
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+cp .env.example .env   # set Supabase, LLM_PROVIDER and its key, optionally Tavily
 uvicorn app.main:app --reload
 ```
 
-Set variables in `.env` (see `.env.example`): Supabase, Gemini, Tavily, MCP URL.
+## Check
+
+```bash
+ruff check . && ruff format --check . && pytest
+```
 
 ## Main routes
 
-- `POST /auth/login`, `POST /auth/register`, `POST /auth/logout`
-- `GET /chat/conversations`, `POST /chat/conversations`, `POST /chat/conversations/{id}/messages`
+- `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`
+- `POST /chat/message`, `POST /chat/message/stream` (SSE)
+- `GET /chat/conversations`, `GET /chat/conversations/{conversation_id}/messages`
+- `GET /health/live` (liveness), `GET /health` (dependency status)

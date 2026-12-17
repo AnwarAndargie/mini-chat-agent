@@ -2,11 +2,13 @@
 
 # mini-chat-agent
 
-**A tool-using AI chat agent that streams its answers, searches the live web, and pulls Google Trends through a self-hosted MCP server.**
+**A tool-using AI chat agent that streams its answers, searches the live web, and pulls Google Trends through a self-hosted MCP server. It runs on Claude or Gemini, chosen by configuration.**
 
+[![CI](https://github.com/AnwarAndargie/mini-chat-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/AnwarAndargie/mini-chat-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=anthropic&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-000000?style=flat-square&logo=anthropic&logoColor=white)
 ![React](https://img.shields.io/badge/React-149ECA?style=flat-square&logo=react&logoColor=white)
@@ -29,7 +31,9 @@ Agent:  ⚙ google_trends("GB")  ⚙ tavily_web_search("…")
 
 ## Highlights
 
-- **Tool-calling agent:** a LangChain agent on Gemini that calls a tool only when the question needs one. Its iteration limit and timeout are both configurable.
+- **Two LLM providers, one switch:** set `LLM_PROVIDER=anthropic` to run the agent on Claude through the official Anthropic SDK, or `gemini` to run it on Gemini through LangChain. Both stream the same SSE events, share one typed tool registry and honor the same iteration limit and timeout.
+- **Claude agent loop:** a hand-written tool-use loop on the Anthropic SDK with streamed tool input, schema validation before any tool runs, server-side refusal fallback, typed error handling and token usage logging.
+- **Typed tools:** each tool is a Pydantic input model plus an async function. Bad input (for example an unknown country code) goes back to the model as a clear error it can correct, instead of a crash or a silent wrong answer.
 - **Self-hosted MCP server:** `google-news-trends-mcp` is [Jesse Manek's](https://github.com/jmanek/google-news-trends-mcp) open-source FastMCP server (MIT), vendored here and run as its own container. It has five tools (news by keyword, location or topic, top news, trending terms) and Playwright-based article extraction. This repo adds JWT verification in front of it (JWKS or public key, issuer, audience, scope), which is enforced when `MCP_JWT_ISSUER` is set.
 - **Streaming over SSE:** `POST /chat/message/stream` emits `chunk`, `tool_start` and `done` events. The UI shows which tool is running while the answer streams in.
 - **Graceful degradation:**
@@ -38,7 +42,8 @@ Agent:  ⚙ google_trends("GB")  ⚙ tavily_web_search("…")
   - With no tools at all, it falls back to a plain chat chain.
 - **Model guard:** Gemini 3 models need `thought_signature` on tool calls, which LangChain doesn't support yet. When a Gemini 3 model is configured, the agent automatically uses `gemini-2.5-flash` instead.
 - **Auth and data isolation:** Supabase Auth issues JWTs, FastAPI middleware checks them, and Postgres RLS policies mean users only ever see their own conversations.
-- **One-command dev stack:** Docker Compose runs the frontend, backend and MCP server, with health checks and start order.
+- **Production-ready containers:** non-root images, a static nginx build of the UI, liveness probes, and a separate dev override with hot reload.
+- **Tested and checked in CI:** a pytest suite drives the real Anthropic SDK against a mocked HTTP transport (no network, no API key). GitHub Actions runs ruff, pytest, ESLint, the TypeScript build and the Docker builds on every push.
 
 ## Architecture
 
@@ -49,8 +54,8 @@ flowchart LR
     subgraph Backend [FastAPI backend]
         API[Routers<br/>auth · chat · health] --> MW[JWT middleware]
         API --> SVC[Chat service]
-        SVC --> AG[LangChain<br/>tool-calling agent]
-        AG --> LLM[Gemini]
+        SVC --> AG[Agent<br/>Claude: Anthropic SDK loop<br/>Gemini: LangChain]
+        AG --> LLM[Claude or Gemini]
         AG --> TV[Tavily tool]
         AG --> MC[MCP client tool]
     end
@@ -69,24 +74,25 @@ flowchart LR
 
 **A single request:**
 1. The UI posts the message.
-2. The chat service creates or loads the conversation and saves the user turn.
-3. The agent runs with the conversation history. Tool calls are streamed as `tool_start` events, and answer tokens as `chunk` events.
+2. The chat service creates or loads the conversation, reads the recent history, and saves the user turn.
+3. The agent runs with that history and the new message. Tool calls are streamed as `tool_start` events, and answer tokens as `chunk` events.
 4. The final assistant message is saved and returned in the `done` event.
 
 ## Tech stack
 
 | Part        | Stack                                                                  |
 | ----------- | ---------------------------------------------------------------------- |
-| Agent       | LangChain (tool-calling agent + `AgentExecutor`), Gemini 2.5 Flash     |
+| Agent       | Claude via the Anthropic Python SDK, or Gemini 2.5 Flash via LangChain |
 | Tools       | Tavily search, custom MCP server (FastMCP, `mcp` client)               |
-| Backend     | FastAPI, Pydantic Settings, SSE, httpx                                 |
+| Backend     | FastAPI, Pydantic v2 + Pydantic Settings, SSE, httpx                   |
 | Data & auth | Supabase Auth + Postgres with RLS                                      |
 | Frontend    | React 18, Vite, TypeScript, Tailwind CSS v4, shadcn/ui, React Router 7 |
-| Ops         | Docker Compose, container health checks                                |
+| Quality     | pytest, ruff, ESLint, `tsc -b`, GitHub Actions, Dependabot             |
+| Ops         | Docker (multi-stage, non-root), Docker Compose, nginx                  |
 
 ## Quick start
 
-**You need:** Docker, a [Supabase](https://supabase.com) project, a [Gemini API key](https://aistudio.google.com/apikey), and optionally a [Tavily](https://tavily.com) key.
+**You need:** Docker, a [Supabase](https://supabase.com) project, a model key (an [Anthropic API key](https://console.anthropic.com/settings/keys) or a [Gemini API key](https://aistudio.google.com/apikey)), and optionally a [Tavily](https://tavily.com) key.
 
 ```bash
 git clone https://github.com/AnwarAndargie/mini-chat-agent.git
@@ -98,26 +104,32 @@ cp frontend/.env.example frontend/.env
 cp google-news-trends-mcp/.env.example google-news-trends-mcp/.env
 ```
 
-1. Fill in the Supabase, Gemini and Tavily values in `backend/.env`.
+1. In `backend/.env`, fill in Supabase, set `LLM_PROVIDER` (`anthropic` or `gemini`) with the matching key, and optionally add Tavily.
 2. Run `backend/app/services/db/supabase/migrations/001_initial_schema.sql` in the Supabase SQL editor.
 3. Start everything:
 
 ```bash
+# production-like: built images, static UI served by nginx
 docker compose up --build
+
+# development: hot reload for the backend and the Vite dev server
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
 | Service    | URL                                                    |
 | ---------- | ------------------------------------------------------ |
 | Chat UI    | http://localhost:5173                                  |
 | API docs   | http://localhost:8000/docs (Swagger, with Bearer auth) |
-| MCP server | http://localhost:9000/mcp                              |
+| MCP server | http://localhost:9000/mcp (dev override only)          |
+
+The UI's API URL is baked in at build time from `VITE_API_URL` in the root `.env`.
 
 ### Run without Docker
 
 ```bash
 # backend
 cd backend && python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 uvicorn app.main:app --reload
 
 # frontend
@@ -130,7 +142,12 @@ Key settings in `backend/.env`:
 
 | Variable                  | Purpose                                                   |
 | ------------------------- | --------------------------------------------------------- |
-| `GEMINI_API_KEY`          | Model access                                              |
+| `LLM_PROVIDER`            | `anthropic` (Claude) or `gemini` (default)                |
+| `ANTHROPIC_API_KEY`       | Claude access (locally, `ant auth login` also works)      |
+| `ANTHROPIC_MODEL`         | Defaults to `claude-opus-5-5`                             |
+| `ANTHROPIC_EFFORT`        | `low` to `max`: reasoning depth vs. cost (default `medium`) |
+| `ANTHROPIC_REFUSAL_FALLBACK` | Retry a safety decline on a fallback model, server-side (default `true`) |
+| `GEMINI_API_KEY`          | Gemini access                                             |
 | `GEMINI_MODEL`            | Defaults to a tool-safe Flash model                       |
 | `TAVILY_API_KEY`          | Enables web search (the tool is skipped if unset)         |
 | `MCP_URL` / `MCP_TIMEOUT` | Where the news and trends MCP server lives                |
@@ -139,7 +156,7 @@ Key settings in `backend/.env`:
 | `AGENT_TIMEOUT_SECONDS`   | Wall-clock limit per turn (default 60)                    |
 | `SUPABASE_*`              | Auth and database                                         |
 
-The MCP server checks every request against `MCP_JWT_ISSUER`, `MCP_JWT_AUDIENCE` and either `MCP_JWT_JWKS_URL` or `MCP_JWT_PUBLIC_KEY`. If verification isn't configured, it rejects every request.
+When `MCP_JWT_ISSUER` is set, the MCP server checks every request against it, `MCP_JWT_AUDIENCE`, and either `MCP_JWT_JWKS_URL` or `MCP_JWT_PUBLIC_KEY`. When it is unset, verification is skipped. That is only safe when the server is reachable from a private network alone, as in the default compose file.
 
 ## API
 
@@ -151,7 +168,22 @@ The MCP server checks every request against `MCP_JWT_ISSUER`, `MCP_JWT_AUDIENCE`
 | `POST` | `/chat/message/stream`      | Same, streamed as Server-Sent Events       |
 | `GET`  | `/chat/conversations`       | List your conversations                    |
 | `GET`  | `/chat/conversations/{conversation_id}/messages` | Message history       |
-| `GET`  | `/health`                   | Liveness                                   |
+| `GET`  | `/health/live`              | Liveness probe (no dependency calls)       |
+| `GET`  | `/health`                   | Dependency and configuration status        |
+
+## Development
+
+```bash
+# backend: lint, format check, tests
+cd backend
+ruff check . && ruff format --check . && pytest
+
+# frontend: lint, type-check and build
+cd frontend
+npm run lint && npm run build
+```
+
+The same checks run in CI (`.github/workflows/ci.yml`), along with the Docker image builds.
 
 ## Project structure
 
@@ -161,16 +193,19 @@ backend/
     routers/          auth, chat, health
     middleware/       JWT auth
     services/
-      agent/          LangChain agent, tool wiring, model guard
-      tools/          Tavily + MCP client tools
+      agent/          provider switch, Claude loop, Gemini agent, typed tool registry
+      tools/          Tavily + MCP clients
       db/             Supabase repositories and SQL migration
+  tests/              pytest suite (Anthropic SDK on a mocked transport)
 frontend/
   src/                React chat UI, SSE client, auth context
 google-news-trends-mcp/
   mcp_server.py       FastMCP server and tool registration
   tools.py            news and trends tools, Playwright fetcher
   security/           JWT verification
-docker-compose.yml
+docker-compose.yml        production-like stack
+docker-compose.dev.yml    hot-reload override
+.github/                  CI workflow, Dependabot
 ```
 
 ## Credits
