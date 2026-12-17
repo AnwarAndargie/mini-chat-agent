@@ -14,3 +14,7 @@ __pycache__/
 !.env.example
 !backend/.env.example
 !frontend/.env.example
+
+# Demo recording intermediates (the GIF is committed)
+docs/demo/*.webm
+docs/demo/.raw/
