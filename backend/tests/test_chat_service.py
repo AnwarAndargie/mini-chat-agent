@@ -22,8 +22,10 @@ TOOL_END = {
     "is_error": False,
     "sources": [{"title": "Final", "url": "https://bbc.test/1"}],
     "duration_ms": 12,
+    "output": "1. Final (BBC)",
 }
-STORED_CALL = {k: v for k, v in TOOL_END.items() if k != "type"}
+PUBLIC_TOOL_END = {k: v for k, v in TOOL_END.items() if k != "output"}
+STORED_CALL = {k: v for k, v in PUBLIC_TOOL_END.items() if k != "type"}
 USAGE = {"type": "usage", "model": "claude-opus-5-5", "input_tokens": 100, "output_tokens": 20}
 _ids = itertools.count(1)
 
@@ -129,6 +131,8 @@ async def test_stream_passes_prior_turns_without_the_current_message(store, agen
     ]
     assert [e["type"] for e in events] == ["start", "tool_start", "tool_end", "chunk", "chunk", "done"]
     assert events[0] == {"type": "start", "conversation_id": conv_id, "conversation_created": False}
+    # The tool's output text is for the agent only: not streamed, not stored.
+    assert events[2] == PUBLIC_TOOL_END
     done = events[-1]
     assert done["message"]["content"] == "Hello there"
     assert done["message"]["tool_calls"] == [STORED_CALL]

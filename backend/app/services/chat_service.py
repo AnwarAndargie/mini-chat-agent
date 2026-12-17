@@ -58,9 +58,18 @@ def _parse_uuid(value: Any) -> UUID | None:
         return None
 
 
+# Agent-internal tool_end fields: kept out of the client stream and the database.
+_INTERNAL_TOOL_FIELDS = frozenset({"output"})
+
+
+def _public_tool_end(event: dict[str, Any]) -> dict[str, Any]:
+    """The tool_end event as the client sees it."""
+    return {k: v for k, v in event.items() if k not in _INTERNAL_TOOL_FIELDS}
+
+
 def _tool_call_record(event: dict[str, Any]) -> dict[str, Any]:
-    """A finished tool call as stored in messages.tool_calls (the tool_end event without its type)."""
-    return {k: v for k, v in event.items() if k != "type"}
+    """A finished tool call as stored in messages.tool_calls (the public tool_end event without its type)."""
+    return {k: v for k, v in _public_tool_end(event).items() if k != "type"}
 
 
 def _assistant_metadata(tool_calls: list[dict[str, Any]], metrics: dict[str, Any]) -> dict[str, Any]:
@@ -205,7 +214,7 @@ async def send_message_stream(
                     yield event
                 elif kind == "tool_end":
                     tool_calls.append(_tool_call_record(event))
-                    yield event
+                    yield _public_tool_end(event)
         except Exception:
             logger.exception("Agent stream failed")
             parts = [_STREAM_FAILED]

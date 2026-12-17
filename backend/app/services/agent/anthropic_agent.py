@@ -56,6 +56,13 @@ def get_client() -> anthropic.AsyncAnthropic:
     return _client
 
 
+def refusal_fallback_params(model: str) -> dict[str, Any]:
+    """Request parameters that turn on the server-side refusal fallback, where the model supports it."""
+    if settings.anthropic_refusal_fallback and model in _FALLBACK_MODELS:
+        return {"betas": [FALLBACK_BETA], "fallbacks": "default"}
+    return {}
+
+
 def tool_definitions(tools: Sequence[AgentTool]) -> list[dict[str, Any]]:
     """Anthropic tool definitions built from the shared registry."""
     return [
@@ -110,9 +117,7 @@ def _request_params(tools: Sequence[AgentTool]) -> dict[str, Any]:
     }
     if tools:
         params["tools"] = tool_definitions(tools)
-    if settings.anthropic_refusal_fallback and model in _FALLBACK_MODELS:
-        params["betas"] = [FALLBACK_BETA]
-        params["fallbacks"] = "default"
+    params.update(refusal_fallback_params(model))
     return params
 
 

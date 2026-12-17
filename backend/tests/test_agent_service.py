@@ -152,6 +152,7 @@ async def test_gemini_invalid_tool_input_is_reported_to_the_model(trends_calls):
     [end] = [e for e in events if e["type"] == "tool_end"]
     assert end["is_error"] is True
     tool_message = model.seen_inputs[1][-1]
+    assert end["output"] == tool_message.content
     assert tool_message.status == "error"
     assert "two-letter country code" in tool_message.content
 

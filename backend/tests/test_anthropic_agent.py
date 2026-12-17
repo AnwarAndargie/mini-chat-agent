@@ -93,6 +93,7 @@ async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnt
     assert end["is_error"] is False
     assert end["sources"] == [{"title": "Final report", "url": "https://bbc.test/1", "publisher": "BBC"}]
     assert end["duration_ms"] >= 0
+    assert end["output"] == "1. Cup final (500K+ searches)"  # the text the model saw, for evals
     assert text_of(events) == "The cup final is trending."
     assert trends_calls == ["GB"]  # "UK" normalized to the ISO code
     # One usage event per model call, for the turn's metrics.
