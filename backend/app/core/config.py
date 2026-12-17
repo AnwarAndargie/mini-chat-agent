@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables"""
 
     # Application Configuration
-    app_name: str = "LangChain Chatbot API"
+    app_name: str = "Pulse API"
     app_env: str = "development"
     debug: bool = True
     api_v1_prefix: str = "/api/v1"

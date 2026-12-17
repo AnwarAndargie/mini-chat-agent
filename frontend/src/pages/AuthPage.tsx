@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { Brand } from "@/components/brand/Brand"
 import { Card } from "@/components/ui/card"
 import { SignInForm } from "@/components/auth/SignInForm"
 import { SignUpForm } from "@/components/auth/SignUpForm"
@@ -35,6 +36,7 @@ export default function AuthPage() {
     return (
         <div className="container relative min-h-screen flex flex-col items-center justify-center lg:max-w-none lg:px-0">
             <div className="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]">
+                <Brand withTagline className="justify-center" />
 
                 <Card className="border-0 shadow-none">
                     {view === "signin" ? <SignInForm /> : <SignUpForm />}

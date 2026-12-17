@@ -24,7 +24,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
-    description="Tool-using chat agent API (Claude or Gemini) with Supabase, a news & trends MCP server and Tavily",
+    description="Pulse: a research agent for live trends and news (Claude or Gemini, MCP, Tavily, Supabase)",
     lifespan=lifespan,
 )
 

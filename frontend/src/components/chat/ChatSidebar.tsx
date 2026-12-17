@@ -8,16 +8,8 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
-import {
-    Clock,
-    Layers,
-    LayoutGrid,
-    Loader2,
-    LogOut,
-    MessageSquare,
-    MoreHorizontal,
-    Plus,
-} from "lucide-react"
+import { Loader2, LogOut, MessageSquare, Plus } from "lucide-react"
+import { Brand } from "@/components/brand/Brand"
 import { useAuth } from "@/state/auth-context"
 import { useChat } from "@/state/chat-context"
 
@@ -48,12 +40,7 @@ export function ChatSidebar({ className }: ChatSidebarProps) {
         >
             {/* Top: logo + new chat */}
             <div className="shrink-0 px-3 pt-4 pb-2">
-                <div className="flex items-center gap-2 mb-3">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                        <MessageSquare className="h-4 w-4" />
-                    </div>
-                    <span className="text-sm font-semibold truncate">Chat</span>
-                </div>
+                <Brand className="mb-3" />
                 <Button
                     variant="default"
                     className="w-full h-10 rounded-lg gap-2 font-medium shadow-sm hover:shadow-md transition-shadow bg-secondary text-secondary-foreground hover:bg-secondary/90"
@@ -65,40 +52,9 @@ export function ChatSidebar({ className }: ChatSidebarProps) {
                 </Button>
             </div>
 
-            {/* Nav: History, Discover, Spaces, More */}
-            <nav className="shrink-0 flex flex-col gap-0.5 px-2 py-2">
-                <Button
-                    variant="ghost"
-                    className="w-full justify-start gap-3 rounded-md h-9 px-3 font-normal text-foreground"
-                >
-                    <Clock className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">History</span>
-                </Button>
-                <Button
-                    variant="ghost"
-                    className="w-full justify-start gap-3 rounded-md h-9 px-3 font-normal text-foreground"
-                >
-                    <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">Discover</span>
-                </Button>
-                <Button
-                    variant="ghost"
-                    className="w-full justify-start gap-3 rounded-md h-9 px-3 font-normal text-foreground"
-                >
-                    <LayoutGrid className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">Spaces</span>
-                </Button>
-                <Button
-                    variant="ghost"
-                    className="w-full justify-start gap-3 rounded-md h-9 px-3 font-normal text-foreground"
-                >
-                    <MoreHorizontal className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">More</span>
-                </Button>
-            </nav>
-
-            {/* Scrollable chat history — real data from API */}
+            {/* Conversation history */}
             <div className="flex-1 min-h-0 flex flex-col py-2">
+                <p className="px-5 pb-1 text-xs font-medium text-muted-foreground">Recent</p>
                 <ScrollArea className="flex-1 px-2">
                     <div className="space-y-0.5 py-1">
                         {conversationsLoading && conversations.length === 0 && (
