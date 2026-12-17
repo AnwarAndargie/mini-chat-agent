@@ -2,14 +2,13 @@
 Google Trends MCP tool integration.
 
 Calls the Google News/Trends MCP server over HTTP (JSON-RPC), with timeout,
-retries, and structured error handling. Exposes get_google_trends for the
-LangChain agent and optional async usage.
+retries, and structured error handling. Exposes get_google_trends_async for the
+agent tools.
 """
 
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import json
 import logging
 import uuid
@@ -86,20 +85,6 @@ async def _ensure_mcp_session(url: str, timeout: float) -> Optional[str]:
     logger.warning("MCP initialize did not return mcp-session-id header")
     return None
 
-
-# -----------------------------------------------------------------------------
-# Tool metadata for LangChain agent
-# -----------------------------------------------------------------------------
-
-LANGCHAIN_TOOL_NAME = "google_trends"
-LANGCHAIN_TOOL_DESCRIPTION = (
-    "Get trending search terms from Google Trends for a country. "
-    "Use ONLY when the user explicitly asks for Google Trends, trending searches, "
-    "what's trending in a region/country, or 'check Google Trends'. "
-    "Input: country code (e.g. US, GB, IN) or short phrase like 'trends in US'. "
-    "Do NOT use for general definitions, technical concepts (e.g. SSE, APIs), or "
-    "web search—use tavily_web_search for those."
-)
 
 # -----------------------------------------------------------------------------
 # JSON-RPC helpers
@@ -246,46 +231,6 @@ async def _call_mcp_tool_async(
 # -----------------------------------------------------------------------------
 
 
-def get_google_trends(
-    geo: str = "US",
-    full_data: bool = False,
-    *,
-    timeout_seconds: Optional[int] = None,
-) -> dict[str, Any]:
-    """
-    Fetch trending terms from Google Trends via the MCP server (sync).
-
-    Args:
-        geo: Country code (e.g. "US", "GB", "IN"). Default "US".
-        full_data: If True, include full trend data and related news; if False,
-            returns keyword and volume only. Default False for faster response.
-        timeout_seconds: Override default MCP timeout.
-
-    Returns:
-        Dict with:
-            - "trends": list of trend items (keyword, volume, and optionally more).
-            - "error": None on success, or an error message string.
-    """
-    loop: Optional[asyncio.AbstractEventLoop] = None
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        pass
-
-    if loop is not None:
-        # Called from async context: run in a thread to avoid nesting event loops
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(
-                asyncio.run,
-                get_google_trends_async(geo=geo, full_data=full_data, timeout_seconds=timeout_seconds),
-            )
-            return fut.result(timeout=(timeout_seconds or settings.mcp_timeout) + 10)
-
-    return asyncio.run(
-        get_google_trends_async(geo=geo, full_data=full_data, timeout_seconds=timeout_seconds),
-    )
-
-
 async def get_google_trends_async(
     geo: str = "US",
     full_data: bool = False,
@@ -295,7 +240,7 @@ async def get_google_trends_async(
     """
     Fetch trending terms from Google Trends via the MCP server (async).
 
-    Same semantics as get_google_trends; use this from async code.
+    Returns {"trends": [...], "error": None} on success, or {"trends": [], "error": "..."}.
     """
     out = await _call_mcp_tool_async(
         "get_trending_terms",

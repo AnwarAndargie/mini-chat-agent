@@ -16,17 +16,6 @@ from app.core import settings
 logger = logging.getLogger(__name__)
 
 # -----------------------------------------------------------------------------
-# Tool metadata for LangChain agent registration
-# -----------------------------------------------------------------------------
-
-LANGCHAIN_TOOL_NAME = "tavily_web_search"
-LANGCHAIN_TOOL_DESCRIPTION = (
-    "Search the web for current information. Use this when the user asks about "
-    "recent events, facts, documentation, or anything that might need up-to-date "
-    "information from the internet. Input should be a clear search query string."
-)
-
-# -----------------------------------------------------------------------------
 # Structured result types (for type safety and consistent API)
 # -----------------------------------------------------------------------------
 
