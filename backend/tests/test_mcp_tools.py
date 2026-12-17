@@ -9,7 +9,7 @@ import pytest
 from mcp import Client
 
 from app.services.agent.tools import news
-from app.services.tools.mcp_client import McpConnection, McpToolError
+from app.services.tools.mcp_client import McpConnection, McpToolError, mcp_endpoint
 from tests.mcp_fakes import ARTICLE, UnreachableClient, connection_to, fake_news_server
 
 
@@ -101,3 +101,16 @@ async def test_successful_listing_is_cached(calls):
     await connection.list_tools()
 
     assert len(opened) == 1
+
+
+@pytest.mark.parametrize(
+    ("base_url", "endpoint"),
+    [
+        ("http://google-trends-mcp:8080", "http://google-trends-mcp:8080/mcp/"),
+        ("https://mcp.example.com/", "https://mcp.example.com/mcp/"),
+        ("pulse-mcp:8080", "http://pulse-mcp:8080/mcp/"),  # a private service's host:port
+        ("  ", ""),
+    ],
+)
+def test_mcp_endpoint(base_url: str, endpoint: str):
+    assert mcp_endpoint(base_url) == endpoint

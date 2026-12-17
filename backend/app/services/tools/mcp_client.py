@@ -129,8 +129,16 @@ def _http_client_factory(url: str, auth_header: str, timeout: float) -> ClientFa
 
 
 def mcp_endpoint(base_url: str) -> str:
+    """
+    The MCP endpoint for a server base URL. A bare host:port (as hosting platforms
+    give for private services) is taken as plain HTTP on a private network.
+    """
     base = base_url.strip().rstrip("/")
-    return f"{base}/mcp/" if base else ""
+    if not base:
+        return ""
+    if "://" not in base:
+        base = f"http://{base}"
+    return f"{base}/mcp/"
 
 
 _connection: McpConnection | None = None
