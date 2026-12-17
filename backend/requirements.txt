@@ -19,5 +19,7 @@ tavily-python==0.8.5
 mcp==2.3.0
 httpx2==2.18.1
 
-# Auth + database
-supabase==2.34.3
+# Auth + database: Supabase's async PostgREST and Auth clients, local JWT verification
+postgrest==2.34.3
+supabase-auth==2.34.3
+pyjwt[crypto]==2.15.1

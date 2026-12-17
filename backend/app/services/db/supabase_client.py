@@ -1,49 +1,68 @@
-"""Supabase client initialization and connection"""
+"""
+Supabase clients.
 
-from supabase import Client, create_client
+Every client shares one async HTTP connection pool. Database clients are cheap
+per-request wrappers that carry the caller's access token, so row-level security
+sees the user; no client keeps a user session between requests.
+"""
+
+from __future__ import annotations
+
+import httpx
+from postgrest import AsyncPostgrestClient
+from supabase_auth import AsyncGoTrueClient
 
 from app.core import settings
 
-_cached_client: Client | None = None
-_cached_admin_client: Client | None = None
+REQUEST_TIMEOUT_SECONDS = 15.0
+
+_http_client: httpx.AsyncClient | None = None
 
 
-def get_supabase_client() -> Client:
-    """
-    Create and return a Supabase client instance (cached) using the anon key.
-    Use get_supabase_client_for_user(token) for RLS when acting as a user.
-    """
-    global _cached_client
-    if _cached_client is None:
-        if not settings.supabase_url or not settings.supabase_key:
-            raise RuntimeError("Supabase URL and key must be set")
-        _cached_client = create_client(settings.supabase_url, settings.supabase_key)
-    return _cached_client
+def _require_config() -> None:
+    if not settings.supabase_url or not settings.supabase_key:
+        raise RuntimeError("SUPABASE_URL and SUPABASE_KEY must be set")
 
 
-def get_supabase_client_for_user(access_token: str) -> Client:
-    """
-    Return a Supabase client that sends the user's JWT so RLS sees auth.uid().
-    Use this for conversation/message operations so RLS policies apply correctly.
-    Not cached; creates a new client per call (token is per-request).
-    """
-    if not access_token or not settings.supabase_url or not settings.supabase_key:
-        raise RuntimeError("Supabase URL, key, and user access_token must be set")
-    client = create_client(settings.supabase_url, settings.supabase_key)
-    # Use PostgREST client's auth() so the Bearer token is sent on every request (RLS)
-    if hasattr(client, "postgrest") and hasattr(client.postgrest, "auth"):
-        client.postgrest.auth(token=access_token)
-    return client
+def get_http_client() -> httpx.AsyncClient:
+    """The process-wide connection pool for Supabase requests."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True)
+    return _http_client
 
 
-def get_supabase_admin_client() -> Client:
+async def close_http_client() -> None:
+    global _http_client
+    if _http_client is not None:
+        await _http_client.aclose()
+        _http_client = None
+
+
+def get_db(access_token: str | None = None) -> AsyncPostgrestClient:
     """
-    Create and return a Supabase admin client with service role key (cached).
-    Use this for operations that require elevated permissions.
+    A PostgREST client acting as the user whose access token is given (anonymous without one).
+
+    Never call aclose() on it: the connection pool is shared.
     """
-    global _cached_admin_client
-    if _cached_admin_client is None:
-        if not settings.supabase_url or not settings.supabase_service_role_key:
-            raise RuntimeError("Supabase URL and service role key must be set")
-        _cached_admin_client = create_client(settings.supabase_url, settings.supabase_service_role_key)
-    return _cached_admin_client
+    _require_config()
+    return AsyncPostgrestClient(
+        f"{settings.supabase_url.rstrip('/')}/rest/v1",
+        headers={
+            "apikey": settings.supabase_key,
+            "Authorization": f"Bearer {access_token or settings.supabase_key}",
+        },
+        http_client=get_http_client(),
+    )
+
+
+def get_auth() -> AsyncGoTrueClient:
+    """A Supabase Auth client that keeps no session, so concurrent requests never share a user."""
+    _require_config()
+    return AsyncGoTrueClient(
+        url=f"{settings.supabase_url.rstrip('/')}/auth/v1",
+        headers={"apikey": settings.supabase_key, "Authorization": f"Bearer {settings.supabase_key}"},
+        auto_refresh_token=False,
+        persist_session=False,
+        http_client=get_http_client(),
+    )

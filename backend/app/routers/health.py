@@ -11,27 +11,29 @@ import httpx
 from fastapi import APIRouter
 
 from app.core import settings
-from app.services.db.supabase_client import get_supabase_client
+from app.services.db import get_db
 
 router = APIRouter()
 
 DEPENDENCY_TIMEOUT_SECONDS = 5.0
 
 
-def _query_supabase() -> None:
-    """Run a minimal query to prove the database is reachable (blocking client)."""
-    get_supabase_client().table("conversations").select("id").limit(1).execute()
+async def _query_supabase() -> None:
+    """Run a minimal anonymous query to prove the database is reachable (RLS returns no rows)."""
+    await get_db().table("conversations").select("id").limit(1).execute()
 
 
 async def _check_supabase() -> dict[str, Any]:
     try:
-        await asyncio.wait_for(asyncio.to_thread(_query_supabase), timeout=DEPENDENCY_TIMEOUT_SECONDS)
+        await asyncio.wait_for(_query_supabase(), timeout=DEPENDENCY_TIMEOUT_SECONDS)
     except Exception as e:
         return {"status": "disconnected", "error": str(e) or type(e).__name__}
     return {"status": "connected", "url": settings.supabase_url}
 
 
 async def _check_mcp() -> dict[str, Any]:
+    if not settings.mcp_url:
+        return {"status": "disabled"}
     try:
         async with httpx.AsyncClient(timeout=DEPENDENCY_TIMEOUT_SECONDS) as client:
             response = await client.get(f"{settings.mcp_url}/healthz", follow_redirects=True)
@@ -70,7 +72,7 @@ async def health_check() -> dict[str, Any]:
 
     if not (configuration["supabase_configured"] and configuration["llm_configured"]):
         status = "unhealthy"
-    elif supabase["status"] != "connected" or mcp["status"] != "connected":
+    elif supabase["status"] != "connected" or mcp["status"] not in ("connected", "disabled"):
         status = "degraded"
     else:
         status = "healthy"

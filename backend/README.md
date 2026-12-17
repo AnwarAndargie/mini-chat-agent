@@ -23,6 +23,17 @@ ruff check . && ruff format --check . && pytest
 - `GET /chat/conversations`, `GET /chat/conversations/{conversation_id}/messages`
 - `GET /health/live` (liveness), `GET /health` (dependency status)
 
+## Security
+
+- Access tokens are verified locally in `app/core/auth.py`: HS256 with `SUPABASE_JWT_SECRET`, or ES256/RS256
+  against the project's JWKS (fetched once, cached for ten minutes). The key is chosen from the token's algorithm
+  family, so an HS256 token is never checked against a public key. Expiry, audience (`authenticated`) and issuer
+  (`<SUPABASE_URL>/auth/v1`) are required.
+- Authentication is a FastAPI dependency (`app/dependencies.py`) on the routes that need it, not a path allowlist.
+- Database calls carry the user's token, so Postgres RLS applies; the auth client keeps no session between calls.
+- `CHAT_RATE_LIMIT_PER_MINUTE` limits messages per user (in memory, per instance; back it with Redis when scaling
+  out).
+
 ## Observability
 
 - `X-Request-ID`: accepted from the caller when it is a safe token (letters, digits, `._:-`, up to 128

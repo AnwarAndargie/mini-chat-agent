@@ -28,7 +28,8 @@ class Settings(BaseSettings):
     # Supabase Configuration (default empty so app starts without .env; required for auth)
     supabase_url: str = ""
     supabase_key: str = ""
-    supabase_service_role_key: str = ""
+    # Verifies access tokens locally (HS256). Leave empty for projects on asymmetric
+    # signing keys: tokens are then checked against the project's JWKS.
     supabase_jwt_secret: str = ""
 
     # LLM provider that runs the agent: "gemini" or "anthropic"
@@ -64,6 +65,9 @@ class Settings(BaseSettings):
     mcp_timeout: int = 30
     # Optional: Bearer token for MCP server auth (e.g. "Bearer <token>"). Empty = no header.
     mcp_auth_header: str = ""
+
+    # Messages one user may send per minute (per API instance); 0 disables the limit
+    chat_rate_limit_per_minute: int = 20
 
     # Agent Configuration
     agent_max_iterations: int = 10

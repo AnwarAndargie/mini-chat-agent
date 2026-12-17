@@ -43,7 +43,10 @@ Agent:  ⚙ get_trending_terms(geo="GB")  ⚙ get_news_by_keyword("…")
   - A tool is registered only when its backend is configured.
   - If the MCP server is down, the agent says so and carries on.
   - With no tools at all, it falls back to a plain chat chain.
-- **Auth and data isolation:** Supabase Auth issues JWTs, FastAPI middleware checks them, and Postgres RLS policies mean users only ever see their own conversations.
+- **Auth and data isolation:** Supabase Auth issues JWTs; the API verifies them locally (HS256 with the project secret, or ES256/RS256 against the project's cached JWKS: signature, expiry, audience, issuer), with no auth round trip per request. Every query runs with the user's token, so Postgres RLS policies mean users only ever see their own conversations.
+- **Fully async data layer:** Supabase's async PostgREST and Auth clients share one connection pool; no client holds a user session, so concurrent requests can never act as each other.
+- **Stop means stop:** closing the stream cancels the agent mid-turn (no more tokens or tool calls are paid for) and the partial answer is saved, marked as interrupted.
+- **Per-user rate limit** on sending messages (`CHAT_RATE_LIMIT_PER_MINUTE`), answered with `429` and `Retry-After`.
 - **Production-ready containers:** non-root images, a static nginx build of the UI, liveness probes, and a separate dev override with hot reload.
 - **Tested and checked in CI:** a pytest suite drives the real Anthropic SDK against a mocked HTTP transport (no network, no API key). GitHub Actions runs ruff, pytest, ESLint, the TypeScript build and the Docker builds on every push.
 
@@ -54,7 +57,7 @@ flowchart LR
     UI[React + Vite<br/>chat UI] -- "SSE /chat/message/stream" --> API
 
     subgraph Backend [FastAPI backend]
-        API[Routers<br/>auth · chat · health] --> MW[JWT middleware]
+        API[Routers<br/>auth · chat · health] --> MW[JWT verification<br/>+ rate limit]
         API --> SVC[Chat service]
         SVC --> AG[Agent<br/>Claude: Anthropic SDK loop<br/>Gemini: LangGraph]
         AG --> LLM[Claude or Gemini]

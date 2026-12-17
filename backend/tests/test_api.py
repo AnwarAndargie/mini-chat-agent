@@ -8,22 +8,22 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from app import dependencies
+from app.core.auth import SupabaseTokenVerifier
+from app.core.rate_limit import SlidingWindowRateLimiter
 from app.main import app
-from app.middleware import auth_middleware
 from app.routers import chat as chat_router
 from app.routers import health as health_router
+from tests.tokens import SUPABASE_URL, TEST_SECRET, USER_ID, make_token
 
-USER_ID = uuid4()
+AUTH = {"Authorization": f"Bearer {make_token()}"}
 
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    def fake_verify(token: str):
-        if token == "good-token":
-            return {"id": USER_ID, "email": "user@example.com"}, None
-        return None, "Invalid token"
-
-    monkeypatch.setattr(auth_middleware, "verify_supabase_token", fake_verify)
+    verifier = SupabaseTokenVerifier(SUPABASE_URL, TEST_SECRET)
+    monkeypatch.setattr(dependencies, "get_token_verifier", lambda: verifier)
+    monkeypatch.setattr(dependencies, "_chat_limiter", SlidingWindowRateLimiter(limit=100, window_seconds=60))
     return TestClient(app)
 
 
@@ -81,13 +81,40 @@ def test_health_reports_dependency_status(
     [
         ({}, "Missing authorization header"),
         ({"Authorization": "Token abc"}, "Invalid authorization header format. Expected: Bearer <token>"),
-        ({"Authorization": "Bearer bad-token"}, "Invalid or expired token"),
+        ({"Authorization": "Bearer not-a-jwt"}, "Invalid or expired token"),
+        ({"Authorization": f"Bearer {make_token(expires_in=-120)}"}, "Invalid or expired token"),
+        (
+            {"Authorization": f"Bearer {make_token(secret='another-projects-secret-of-sufficient-length')}"},
+            "Invalid or expired token",
+        ),
     ],
 )
 def test_chat_requires_valid_bearer_token(client: TestClient, headers: dict, detail: str):
     res = client.get("/chat/conversations", headers=headers)
     assert res.status_code == 401
     assert res.json() == {"detail": detail}
+    assert res.headers["www-authenticate"] == "Bearer"
+
+
+def test_me_returns_the_token_user(client: TestClient):
+    res = client.get("/auth/me", headers=AUTH)
+    assert res.json() == {"user_id": str(USER_ID), "email": "user@example.com"}
+
+
+def test_sending_messages_is_rate_limited_per_user(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(dependencies, "_chat_limiter", SlidingWindowRateLimiter(limit=1, window_seconds=60))
+
+    async def fake_stream(**kwargs):
+        yield {"type": "chunk", "content": "Hi"}
+
+    monkeypatch.setattr(chat_router.chat_service, "send_message_stream", fake_stream)
+
+    first = client.post("/chat/message/stream", json={"message": "one"}, headers=AUTH)
+    second = client.post("/chat/message/stream", json={"message": "two"}, headers=AUTH)
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert int(second.headers["retry-after"]) >= 1
 
 
 def test_stream_endpoint_emits_sse_events(client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -104,14 +131,14 @@ def test_stream_endpoint_emits_sse_events(client: TestClient, monkeypatch: pytes
     res = client.post(
         "/chat/message/stream",
         json={"message": "hello"},
-        headers={"Authorization": "Bearer good-token"},
+        headers=AUTH,
     )
 
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("text/event-stream")
     events = [json.loads(line[len("data: ") :]) for line in res.text.split("\n\n") if line.startswith("data: ")]
     assert [e["type"] for e in events] == ["tool_start", "chunk", "done"]
-    assert seen == {"user_id": USER_ID, "content": "hello", "token": "good-token"}
+    assert seen == {"user_id": USER_ID, "content": "hello", "token": AUTH["Authorization"].removeprefix("Bearer ")}
 
 
 def test_stream_endpoint_reports_missing_conversation(client: TestClient, monkeypatch: pytest.MonkeyPatch):
@@ -124,7 +151,7 @@ def test_stream_endpoint_reports_missing_conversation(client: TestClient, monkey
     res = client.post(
         "/chat/message/stream",
         json={"message": "hello", "conversation_id": str(uuid4())},
-        headers={"Authorization": "Bearer good-token"},
+        headers=AUTH,
     )
 
     assert '"type": "error"' in res.text
@@ -141,7 +168,7 @@ def test_stream_endpoint_reports_unexpected_errors_with_request_id(client: TestC
     res = client.post(
         "/chat/message/stream",
         json={"message": "hello"},
-        headers={"Authorization": "Bearer good-token", "X-Request-ID": "req-42"},
+        headers={**AUTH, "X-Request-ID": "req-42"},
     )
 
     events = [json.loads(line[len("data: ") :]) for line in res.text.split("\n\n") if line.startswith("data: ")]

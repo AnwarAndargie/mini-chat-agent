@@ -1,12 +1,7 @@
-"""Database service modules"""
+"""Database access: Supabase clients and repositories."""
 
 from app.services.db.conversations import Conversation
 from app.services.db.messages import Message
-from app.services.db.supabase_client import get_supabase_admin_client, get_supabase_client
+from app.services.db.supabase_client import close_http_client, get_auth, get_db
 
-__all__ = [
-    "get_supabase_client",
-    "get_supabase_admin_client",
-    "Conversation",
-    "Message",
-]
+__all__ = ["Conversation", "Message", "close_http_client", "get_auth", "get_db"]

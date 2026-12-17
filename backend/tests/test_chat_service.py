@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 from typing import Any
 from uuid import UUID, uuid4
 
+import anyio
 import pytest
 
 from app.services import chat_service
@@ -36,16 +38,17 @@ class FakeConversation:
     def __init__(self, client: Store) -> None:
         self.store = client
 
-    def get_by_id(self, conv_id, user_id):
+    async def get_by_id(self, conv_id, user_id):
         conv = self.store.conversations.get(str(conv_id))
         return conv if conv and conv["user_id"] == str(user_id) else None
 
-    def create(self, user_id, title=None):
+    async def create(self, user_id, title=None):
         conv = {"id": str(uuid4()), "user_id": str(user_id), "title": title}
         self.store.conversations[conv["id"]] = conv
         return conv
 
-    def update(self, conv_id, user_id, title=None):
+    async def update(self, conv_id, user_id, title=None):
+        await asyncio.sleep(0)
         self.store.conversations[str(conv_id)]["title"] = title
 
 
@@ -53,7 +56,8 @@ class FakeMessage:
     def __init__(self, client: Store) -> None:
         self.store = client
 
-    def create(self, conversation_id, user_id, role, content, tool_calls=None, metadata=None):
+    async def create(self, conversation_id, user_id, role, content, tool_calls=None, metadata=None):
+        await asyncio.sleep(0)  # a real await, like a database round trip
         msg = {
             "id": f"m{next(_ids)}",
             "conversation_id": str(conversation_id),
@@ -66,7 +70,7 @@ class FakeMessage:
         self.store.messages.append(msg)
         return msg
 
-    def get_conversation_history_for_agent(self, conversation_id, user_id, max_messages=20):
+    async def get_conversation_history_for_agent(self, conversation_id, user_id, max_messages=20):
         rows = [m for m in self.store.messages if m["conversation_id"] == str(conversation_id)]
         return [{"role": m["role"], "content": m["content"]} for m in rows[-max_messages:]]
 
@@ -74,7 +78,7 @@ class FakeMessage:
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch) -> Store:
     s = Store()
-    monkeypatch.setattr(chat_service, "get_supabase_client_for_user", lambda token: s)
+    monkeypatch.setattr(chat_service, "get_db", lambda token=None: s)
     monkeypatch.setattr(chat_service, "Conversation", FakeConversation)
     monkeypatch.setattr(chat_service, "Message", FakeMessage)
     return s
@@ -99,16 +103,16 @@ def agent_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return calls
 
 
-def seed_conversation(store: Store) -> str:
-    conv = FakeConversation(store).create(USER_ID, title="Earlier chat")
+async def seed_conversation(store: Store) -> str:
+    conv = await FakeConversation(store).create(USER_ID, title="Earlier chat")
     msgs = FakeMessage(store)
-    msgs.create(conv["id"], USER_ID, "user", "earlier question")
-    msgs.create(conv["id"], USER_ID, "assistant", "earlier answer")
+    await msgs.create(conv["id"], USER_ID, "user", "earlier question")
+    await msgs.create(conv["id"], USER_ID, "assistant", "earlier answer")
     return conv["id"]
 
 
 async def test_stream_passes_prior_turns_without_the_current_message(store, agent_calls):
-    conv_id = seed_conversation(store)
+    conv_id = await seed_conversation(store)
 
     events = [
         e async for e in chat_service.send_message_stream(USER_ID, "  new question ", UUID(conv_id), access_token="tok")
@@ -154,7 +158,7 @@ async def test_new_conversation_gets_title_and_empty_history(store, agent_calls)
 
 
 async def test_other_users_conversation_is_rejected(store, agent_calls):
-    conv = FakeConversation(store).create(uuid4())
+    conv = await FakeConversation(store).create(uuid4())
 
     with pytest.raises(ValueError, match="not found or access denied"):
         await chat_service.send_message(USER_ID, "hi", UUID(conv["id"]), access_token="tok")
@@ -174,6 +178,38 @@ async def test_agent_failure_still_saves_a_reply(store, monkeypatch):
     assert events[-1]["message"]["content"] == "Something went wrong while answering. Please try again."
 
 
+async def test_client_disconnect_stops_the_agent_and_saves_the_partial_answer(store, monkeypatch):
+    agent_closed = asyncio.Event()
+
+    async def long_answer(user_message, chat_history=None):
+        try:
+            yield {"type": "token", "content": "The first half"}
+            await asyncio.sleep(10)  # still writing when the client leaves
+            yield {"type": "token", "content": " never sent"}
+        finally:
+            agent_closed.set()
+
+    monkeypatch.setattr(chat_service, "stream_agent_async", long_answer)
+    first_chunk = asyncio.Event()
+
+    async def client():
+        async for _ in chat_service.send_message_stream(USER_ID, "Tell me a story", None, access_token="tok"):
+            first_chunk.set()
+
+    # Starlette cancels a streaming response through an anyio cancel scope when the
+    # browser aborts the request; that cancellation repeats at every await.
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(client)
+        await first_chunk.wait()
+        tg.cancel_scope.cancel()
+
+    assert agent_closed.is_set()
+    reply = store.messages[-1]
+    assert (reply["role"], reply["content"]) == ("assistant", "The first half")
+    assert reply["metadata"]["interrupted"] is True
+    assert store.conversations[reply["conversation_id"]]["title"] == "Tell me a story"
+
+
 async def test_requires_token_and_content(store, agent_calls):
     with pytest.raises(ValueError, match="Access token"):
         await chat_service.send_message(USER_ID, "hi", None, access_token="")
@@ -181,12 +217,16 @@ async def test_requires_token_and_content(store, agent_calls):
         await chat_service.send_message(USER_ID, "   ", None, access_token="tok")
 
 
-def test_agent_history_is_the_most_recent_messages_oldest_first():
+async def test_agent_history_is_the_most_recent_messages_oldest_first():
     repo = Message(client=object())  # never queried: get_recent_messages is replaced
     newest_first = [{"role": "assistant", "content": f"m{i}"} for i in range(5, 0, -1)]
-    repo.get_recent_messages = lambda conversation_id, user_id, count: newest_first[:count]
 
-    history = repo.get_conversation_history_for_agent(uuid4(), uuid4(), max_messages=3)
+    async def recent(conversation_id, user_id, count):
+        return newest_first[:count]
+
+    repo.get_recent_messages = recent
+
+    history = await repo.get_conversation_history_for_agent(uuid4(), uuid4(), max_messages=3)
 
     assert [h["content"] for h in history] == ["m3", "m4", "m5"]
 

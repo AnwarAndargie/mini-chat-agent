@@ -1,47 +1,28 @@
-"""Conversation CRUD operations"""
+"""Conversation repository."""
 
+from __future__ import annotations
+
+from typing import Any
 from uuid import UUID
 
-from supabase import Client
+from postgrest import AsyncPostgrestClient
 
-from app.services.db.supabase_client import get_supabase_client
+TABLE = "conversations"
 
 
 class Conversation:
-    """Conversation data model and operations. Pass a user-scoped client for RLS."""
+    """Conversations of one user. Pass a client from get_db(access_token) so RLS applies."""
 
-    def __init__(self, client: Client | None = None):
-        self.client = client or get_supabase_client()
+    def __init__(self, client: AsyncPostgrestClient) -> None:
+        self.client = client
 
-    def create(self, user_id: UUID, title: str | None = None) -> dict:
-        """
-        Create a new conversation
-
-        Args:
-            user_id: UUID of the user
-            title: Optional conversation title
-
-        Returns:
-            Created conversation dictionary
-        """
-        data = {"user_id": str(user_id), "title": title}
-
-        result = self.client.table("conversations").insert(data).execute()
+    async def create(self, user_id: UUID, title: str | None = None) -> dict[str, Any] | None:
+        result = await self.client.table(TABLE).insert({"user_id": str(user_id), "title": title}).execute()
         return result.data[0] if result.data else None
 
-    def get_by_id(self, conversation_id: UUID, user_id: UUID) -> dict | None:
-        """
-        Get a conversation by ID (ensures user ownership)
-
-        Args:
-            conversation_id: UUID of the conversation
-            user_id: UUID of the user (for authorization)
-
-        Returns:
-            Conversation dictionary or None if not found
-        """
+    async def get_by_id(self, conversation_id: UUID, user_id: UUID) -> dict[str, Any] | None:
         result = (
-            self.client.table("conversations")
+            await self.client.table(TABLE)
             .select("*")
             .eq("id", str(conversation_id))
             .eq("user_id", str(user_id))
@@ -49,20 +30,10 @@ class Conversation:
         )
         return result.data[0] if result.data else None
 
-    def get_by_user_id(self, user_id: UUID, limit: int = 50, offset: int = 0) -> list[dict]:
-        """
-        Get all conversations for a user
-
-        Args:
-            user_id: UUID of the user
-            limit: Maximum number of conversations to return
-            offset: Number of conversations to skip
-
-        Returns:
-            List of conversation dictionaries
-        """
+    async def get_by_user_id(self, user_id: UUID, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+        """The user's conversations, newest first."""
         result = (
-            self.client.table("conversations")
+            await self.client.table(TABLE)
             .select("*")
             .eq("user_id", str(user_id))
             .order("created_at", desc=True)
@@ -72,50 +43,21 @@ class Conversation:
         )
         return result.data or []
 
-    def update(self, conversation_id: UUID, user_id: UUID, title: str | None = None) -> dict | None:
-        """
-        Update a conversation
-
-        Args:
-            conversation_id: UUID of the conversation
-            user_id: UUID of the user (for authorization)
-            title: New title for the conversation
-
-        Returns:
-            Updated conversation dictionary or None if not found
-        """
-        data = {}
-        if title is not None:
-            data["title"] = title
-
-        if not data:
-            return self.get_by_id(conversation_id, user_id)
-
+    async def update(self, conversation_id: UUID, user_id: UUID, title: str | None = None) -> dict[str, Any] | None:
+        if title is None:
+            return await self.get_by_id(conversation_id, user_id)
         result = (
-            self.client.table("conversations")
-            .update(data)
+            await self.client.table(TABLE)
+            .update({"title": title})
             .eq("id", str(conversation_id))
             .eq("user_id", str(user_id))
             .execute()
         )
         return result.data[0] if result.data else None
 
-    def delete(self, conversation_id: UUID, user_id: UUID) -> bool:
-        """
-        Delete a conversation (cascades to messages via foreign key)
-
-        Args:
-            conversation_id: UUID of the conversation
-            user_id: UUID of the user (for authorization)
-
-        Returns:
-            True if deleted, False otherwise
-        """
+    async def delete(self, conversation_id: UUID, user_id: UUID) -> bool:
+        """Delete a conversation; its messages go with it (foreign key cascade)."""
         result = (
-            self.client.table("conversations")
-            .delete()
-            .eq("id", str(conversation_id))
-            .eq("user_id", str(user_id))
-            .execute()
+            await self.client.table(TABLE).delete().eq("id", str(conversation_id)).eq("user_id", str(user_id)).execute()
         )
-        return len(result.data) > 0 if result.data else False
+        return bool(result.data)
