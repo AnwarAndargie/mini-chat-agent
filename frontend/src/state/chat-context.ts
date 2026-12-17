@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { Conversation, Message } from "@/types/chat";
+import type { Conversation, Message, ToolActivity } from "@/types/chat";
 
 /* ── Context shape ───────────────────────────────────────── */
 
@@ -18,8 +18,8 @@ export interface ChatContextValue {
     isStreaming: boolean;
     /** The in-progress assistant text while streaming. */
     streamingContent: string;
-    /** Current tool activity status (e.g. "Searching web..."), or null. */
-    toolStatus: string | null;
+    /** Tool calls of the reply being streamed, in the order they started. */
+    toolActivity: ToolActivity[];
     /** Error from the last operation. */
     error: string | null;
     /** Start a brand-new conversation (clears active). */
@@ -28,7 +28,7 @@ export interface ChatContextValue {
     selectConversation: (id: string) => void;
     /** Send a user message (with streaming reply). */
     sendMessage: (text: string) => Promise<void>;
-    /** Stop the current stream (if any). */
+    /** Stop the current stream (if any), keeping the partial answer. */
     stopStreaming: () => void;
     /** Clear the current error. */
     clearError: () => void;

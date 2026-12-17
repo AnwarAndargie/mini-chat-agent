@@ -15,7 +15,11 @@ import type {
     PaginationParams,
     SendMessageRequest,
     SendMessageResponse,
+    StreamDoneEvent,
     StreamEvent,
+    StreamStartEvent,
+    StreamToolEndEvent,
+    StreamToolStartEvent,
 } from "@/types/chat";
 
 /* ─── Non-streaming send ─────────────────────────────────── */
@@ -31,105 +35,102 @@ export async function sendMessage(
 
 /* ─── Streaming send (SSE) ───────────────────────────────── */
 
+/** Callbacks for one streamed reply. Every one is optional except onError. */
+export interface StreamHandlers {
+    onStart?: (event: StreamStartEvent) => void;
+    onChunk?: (content: string) => void;
+    onToolStart?: (event: StreamToolStartEvent) => void;
+    onToolEnd?: (event: StreamToolEndEvent) => void;
+    onDone?: (event: StreamDoneEvent) => void;
+    onError: (detail: string) => void;
+}
+
+/** Parse a Server-Sent Events body into JSON events (one `data:` line per event). */
+export async function* readSseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<StreamEvent> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+            if (!block.startsWith("data: ")) continue;
+            try {
+                yield JSON.parse(block.slice(6)) as StreamEvent;
+            } catch {
+                // A malformed event is skipped rather than ending the stream.
+            }
+        }
+    }
+}
+
+async function errorDetail(res: Response): Promise<string> {
+    const body = await res.text();
+    try {
+        const json = JSON.parse(body);
+        if (json.detail) return typeof json.detail === "string" ? json.detail : JSON.stringify(json.detail);
+    } catch {
+        /* not JSON: use the raw body */
+    }
+    return body || `Request failed: ${res.status}`;
+}
+
 /**
- * Opens an SSE stream for a chat message.
- *
- * @param payload   – the message + optional conversation_id
- * @param onChunk   – called for every text chunk (append to UI)
- * @param onDone    – called when the stream finishes with the final message
- * @param onError   – called on stream or network error
- * @param signal    – optional AbortSignal to cancel the stream
+ * Send a message and stream the reply. Aborting `signal` closes the stream; the
+ * server then stops the agent and saves the partial answer.
  */
 export async function streamMessage(
     payload: SendMessageRequest,
-    onChunk: (content: string) => void,
-    onDone: (event: Extract<StreamEvent, { type: "done" }>) => void,
-    onError: (detail: string) => void,
-    onToolStart?: (tool: string) => void,
+    handlers: StreamHandlers,
     signal?: AbortSignal,
 ): Promise<void> {
-    const url = getApiUrl("/chat/message/stream");
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
     const token = getAuthToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
 
-    const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-    };
-    if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    let res: Response;
     try {
-        res = await fetch(url, {
+        const res = await fetch(getApiUrl("/chat/message/stream"), {
             method: "POST",
             headers,
             body: JSON.stringify(payload),
             signal,
         });
-    } catch (err) {
-        if ((err as Error).name === "AbortError") return;
-        onError((err as Error).message || "Network error");
-        return;
-    }
-
-    if (!res.ok) {
-        const body = await res.text();
-        let detail = body;
-        try {
-            const json = JSON.parse(body);
-            if (json.detail) detail = typeof json.detail === "string" ? json.detail : JSON.stringify(json.detail);
-        } catch {
-            /* use raw body */
+        if (!res.ok) {
+            if (res.status === 401) window.dispatchEvent(new Event("auth:unauthorized"));
+            handlers.onError(await errorDetail(res));
+            return;
         }
-        onError(detail || `Request failed: ${res.status}`);
-        return;
-    }
+        if (!res.body) {
+            handlers.onError("No response body to read");
+            return;
+        }
 
-    const reader = res.body?.getReader();
-    if (!reader) {
-        onError("No response body to read");
-        return;
-    }
-
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-            buffer += decoder.decode(chunk.value, { stream: true });
-            const parts = buffer.split("\n\n");
-            buffer = parts.pop() ?? "";
-
-            for (const part of parts) {
-                if (!part.startsWith("data: ")) continue;
-                const json = part.slice(6);
-
-                let event: StreamEvent;
-                try {
-                    event = JSON.parse(json) as StreamEvent;
-                } catch {
-                    continue;
-                }
-
-                switch (event.type) {
-                    case "chunk":
-                        onChunk(event.content);
-                        break;
-                    case "tool_start":
-                        onToolStart?.(event.tool);
-                        break;
-                    case "done":
-                        onDone(event);
-                        break;
-                    case "error":
-                        onError(event.detail);
-                        return;
-                }
+        for await (const event of readSseEvents(res.body)) {
+            switch (event.type) {
+                case "start":
+                    handlers.onStart?.(event);
+                    break;
+                case "chunk":
+                    handlers.onChunk?.(event.content);
+                    break;
+                case "tool_start":
+                    handlers.onToolStart?.(event);
+                    break;
+                case "tool_end":
+                    handlers.onToolEnd?.(event);
+                    break;
+                case "done":
+                    handlers.onDone?.(event);
+                    break;
+                case "error":
+                    handlers.onError(event.request_id ? `${event.detail} (ref ${event.request_id})` : event.detail);
+                    return;
             }
         }
     } catch (err) {
         if ((err as Error).name === "AbortError") return;
-        onError((err as Error).message || "Stream error");
+        handlers.onError((err as Error).message || "Network error");
     }
 }
 
