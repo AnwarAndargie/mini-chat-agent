@@ -238,12 +238,15 @@ class Message:
         Returns:
             List of message dictionaries with role and content
         """
-        messages = self.get_by_conversation_id(
+        # Newest N messages, then flip to chronological order. (Reading the oldest N
+        # would freeze the agent's context once a conversation grows past N.)
+        messages = self.get_recent_messages(
             conversation_id=conversation_id,
             user_id=user_id,
-            limit=max_messages
+            count=max_messages,
         )
-        
+        messages.reverse()
+
         # Format for agent context (only role and content)
         return [
             {

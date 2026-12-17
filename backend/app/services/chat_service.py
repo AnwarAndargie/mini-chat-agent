@@ -71,6 +71,22 @@ def _parse_uuid(value: Any) -> Optional[UUID]:
         return None
 
 
+def _load_agent_history(
+    msg_repo: Message,
+    conv_id: UUID,
+    user_id: UUID,
+    conversation_created: bool,
+) -> list[dict[str, Any]]:
+    """Most recent messages of the conversation, oldest first (empty for a new one)."""
+    if conversation_created:
+        return []
+    return msg_repo.get_conversation_history_for_agent(
+        conversation_id=conv_id,
+        user_id=user_id,
+        max_messages=DEFAULT_AGENT_HISTORY_LIMIT,
+    )
+
+
 async def send_message(
     user_id: UUID,
     content: str,
@@ -121,6 +137,10 @@ async def send_message(
         conv_id = UUID(new_conv["id"])
         conversation_created = True
 
+    # Prior turns for the agent, loaded before this message is saved so the
+    # current question is passed once (as the input), not twice.
+    history = _load_agent_history(msg_repo, conv_id, user_id, conversation_created)
+
     # Persist user message
     user_msg = msg_repo.create(
         conversation_id=conv_id,
@@ -130,13 +150,6 @@ async def send_message(
     )
     if not user_msg:
         raise ValueError("Failed to save user message")
-
-    # Load recent history for agent (oldest first)
-    history = msg_repo.get_conversation_history_for_agent(
-        conversation_id=conv_id,
-        user_id=user_id,
-        max_messages=DEFAULT_AGENT_HISTORY_LIMIT,
-    )
 
     # Run agent (async)
     assistant_content = await invoke_agent_async(content, history)
@@ -198,6 +211,10 @@ async def send_message_stream(
         conv_id = UUID(new_conv["id"])
         conversation_created = True
 
+    # Prior turns for the agent, loaded before this message is saved so the
+    # current question is passed once (as the input), not twice.
+    history = _load_agent_history(msg_repo, conv_id, user_id, conversation_created)
+
     user_msg = msg_repo.create(
         conversation_id=conv_id,
         user_id=user_id,
@@ -206,12 +223,6 @@ async def send_message_stream(
     )
     if not user_msg:
         raise ValueError("Failed to save user message")
-
-    history = msg_repo.get_conversation_history_for_agent(
-        conversation_id=conv_id,
-        user_id=user_id,
-        max_messages=DEFAULT_AGENT_HISTORY_LIMIT,
-    )
 
     full_content_parts: list[str] = []
     tools_used: list[str] = []
