@@ -21,8 +21,8 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from "@/components/ui/tooltip"
-import ReactMarkdown from "react-markdown"
-import { useChat } from "@/state/ChatContext"
+import ReactMarkdown, { type Components } from "react-markdown"
+import { useChat } from "@/state/chat-context"
 import type { Message } from "@/types/chat"
 
 /* ── Suggested prompts (shown on empty / new chat) ───────── */
@@ -53,13 +53,13 @@ interface MessageBubbleProps {
 }
 
 /* Markdown styling for assistant messages */
-const markdownComponents = {
-    p: ({ children, ...props }) => <p className="mb-2 last:mb-0 wrap-break-word" {...props}>{children}</p>,
-    strong: ({ children, ...props }) => <strong className="font-semibold" {...props}>{children}</strong>,
-    ul: ({ children, ...props }) => <ul className="my-2 list-disc pl-5 space-y-0.5 wrap-break-word" {...props}>{children}</ul>,
-    ol: ({ children, ...props }) => <ol className="my-2 list-decimal pl-5 space-y-0.5 wrap-break-word" {...props}>{children}</ol>,
-    li: ({ children, ...props }) => <li className="leading-relaxed wrap-break-word" {...props}>{children}</li>,
-    code: ({ className, children, ...props }) => {
+const markdownComponents: Components = {
+    p: ({ node: _node, children, ...props }) => <p className="mb-2 last:mb-0 wrap-break-word" {...props}>{children}</p>,
+    strong: ({ node: _node, children, ...props }) => <strong className="font-semibold" {...props}>{children}</strong>,
+    ul: ({ node: _node, children, ...props }) => <ul className="my-2 list-disc pl-5 space-y-0.5 wrap-break-word" {...props}>{children}</ul>,
+    ol: ({ node: _node, children, ...props }) => <ol className="my-2 list-decimal pl-5 space-y-0.5 wrap-break-word" {...props}>{children}</ol>,
+    li: ({ node: _node, children, ...props }) => <li className="leading-relaxed wrap-break-word" {...props}>{children}</li>,
+    code: ({ node: _node, className, children, ...props }) => {
         const isBlock = className?.includes("language-")
         return isBlock ? (
             <code className={cn("block rounded bg-muted-foreground/15 px-3 py-2 text-[0.9em] font-mono whitespace-pre-wrap break-all", className)} {...props}>
@@ -71,12 +71,12 @@ const markdownComponents = {
             </code>
         )
     },
-    pre: ({ children, ...props }) => (
+    pre: ({ node: _node, children, ...props }) => (
         <pre className="my-2 max-w-full overflow-x-auto rounded bg-muted-foreground/15 px-3 py-2 text-[0.9em] font-mono whitespace-pre" {...props}>
             {children}
         </pre>
     ),
-    a: ({ children, ...props }) => (
+    a: ({ node: _node, children, ...props }) => (
         <a className="break-all text-primary underline underline-offset-2" {...props}>{children}</a>
     ),
 }
