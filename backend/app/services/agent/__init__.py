@@ -1,4 +1,4 @@
-"""Chat agent: a tool-calling LLM agent with a shared tool registry."""
+"""Chat agent: Gemini (LangChain) or Claude (Anthropic SDK), with shared tools."""
 
 from app.services.agent.agent_service import invoke_agent_async, stream_agent_async
 

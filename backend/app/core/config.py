@@ -1,7 +1,12 @@
 """Application configuration using Pydantic Settings"""
 
+import os
+from typing import List, Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List
+
+LLMProvider = Literal["gemini", "anthropic"]
+AnthropicEffort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 class Settings(BaseSettings):
@@ -26,9 +31,24 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
     supabase_jwt_secret: str = ""
 
-    # Google Gemini Configuration (default empty; required for chat agent)
+    # LLM provider that runs the agent: "gemini" or "anthropic"
+    llm_provider: LLMProvider = "gemini"
+
+    # Google Gemini Configuration (required when llm_provider == "gemini")
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-1.5-flash"
+    gemini_model: str = "gemini-2.5-flash"
+
+    # Anthropic Configuration (used when llm_provider == "anthropic").
+    # If anthropic_api_key is empty, the SDK falls back to its own credential
+    # resolution (ANTHROPIC_API_KEY in the process env, or an `ant auth login` profile).
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+    # Thinking depth / token spend. Claude Opus 5.5 defaults to "medium"; set it explicitly.
+    anthropic_effort: AnthropicEffort = "medium"
+    anthropic_max_tokens: int = 64000
+    # Server-side refusal fallback: on a safety-classifier decline the API re-runs
+    # the request on a fallback model it picks ("default" routing).
+    anthropic_refusal_fallback: bool = True
 
     # Tavily API Configuration (default empty; required for web search tool)
     tavily_api_key: str = ""
@@ -64,6 +84,18 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> List[str]:
         """Convert CORS origins string to list"""
         return [origin.strip() for origin in self.cors_origins.split(",")]
+
+    @property
+    def llm_configured(self) -> bool:
+        """Whether the selected LLM provider has credentials configured."""
+        if self.llm_provider == "anthropic":
+            # The SDK also reads these from the process environment.
+            return bool(
+                self.anthropic_api_key
+                or os.environ.get("ANTHROPIC_API_KEY")
+                or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+            )
+        return bool(self.gemini_api_key)
 
 
 # Global settings instance

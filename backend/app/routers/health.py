@@ -71,13 +71,19 @@ async def health_check() -> Dict[str, Any]:
     # Check configuration
     config_status = {
         "supabase_configured": bool(settings.supabase_url and settings.supabase_key),
-        "gemini_configured": bool(settings.gemini_api_key),
+        "llm_provider": settings.llm_provider,
+        "llm_model": (
+            settings.anthropic_model
+            if settings.llm_provider == "anthropic"
+            else settings.gemini_model
+        ),
+        "llm_configured": settings.llm_configured,
         "tavily_configured": bool(settings.tavily_api_key),
     }
     health_status["configuration"] = config_status
 
     # If critical dependencies are missing, mark as unhealthy
-    if not config_status["supabase_configured"] or not config_status["gemini_configured"]:
+    if not config_status["supabase_configured"] or not config_status["llm_configured"]:
         health_status["status"] = "unhealthy"
 
     return health_status

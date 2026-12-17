@@ -1,7 +1,11 @@
 """
-Agent entry point: runs one user turn on a LangChain tool-calling agent (Gemini).
+Agent entry point: runs one user turn on the configured LLM provider.
 
-Tools come from the shared registry (app.services.agent.tools). A turn streams:
+    LLM_PROVIDER=gemini     LangChain tool-calling agent on Gemini
+    LLM_PROVIDER=anthropic  Claude tool loop on the official Anthropic SDK
+
+Both providers get the same tools (app.services.agent.tools) and the same system
+prompt, and stream the same events:
     {"type": "token", "content": "..."}
     {"type": "tool_start", "tool": "<name>"}
 """
@@ -12,6 +16,7 @@ import logging
 from typing import Any, AsyncIterator, List, Optional, Sequence
 
 from app.core import settings
+from app.services.agent.anthropic_agent import stream_claude
 from app.services.agent.prompts import AGENT_SYSTEM_PROMPT, PLAIN_CHAT_SYSTEM_PROMPT
 from app.services.agent.tools import AgentTool, describe_validation_error, get_enabled_tools
 
@@ -202,8 +207,12 @@ async def stream_agent_async(
     user_message: str,
     chat_history: Optional[Sequence[dict[str, str]]] = None,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Stream one agent turn."""
-    async for event in stream_gemini(user_message, chat_history):
+    """Stream one agent turn on the configured provider."""
+    if settings.llm_provider == "anthropic":
+        stream = stream_claude(user_message, chat_history)
+    else:
+        stream = stream_gemini(user_message, chat_history)
+    async for event in stream:
         yield event
 
 

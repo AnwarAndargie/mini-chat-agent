@@ -5,10 +5,13 @@ pydantic==2.14.4
 pydantic-settings==2.16.4
 httpx==0.28.1
 
-# LLM: Gemini runs through LangChain (0.3.x provides AgentExecutor + create_tool_calling_agent)
+# LLM providers
+# Gemini runs through LangChain (0.3.x provides AgentExecutor + create_tool_calling_agent)
 langchain==0.3.30
 langchain-core==0.3.86
 langchain-google-genai==2.1.12
+# Claude runs on the official Anthropic SDK
+anthropic==2.22.0
 
 # Tools
 tavily-python==0.8.5
