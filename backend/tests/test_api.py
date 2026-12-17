@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.middleware import auth_middleware
 from app.routers import chat as chat_router
+from app.routers import health as health_router
 
 USER_ID = uuid4()
 
@@ -28,6 +29,51 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 def test_root_is_public(client: TestClient):
     assert client.get("/").status_code == 200
+
+
+def test_liveness_is_public_and_cheap(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    async def must_not_run():
+        raise AssertionError("liveness must not touch dependencies")
+
+    monkeypatch.setattr(health_router, "_check_supabase", must_not_run)
+    monkeypatch.setattr(health_router, "_check_mcp", must_not_run)
+
+    res = client.get("/health/live")
+
+    assert res.status_code == 200
+    assert res.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize(
+    ("mcp_status", "llm_key", "expected"),
+    [
+        ("connected", "key", "healthy"),
+        ("disconnected", "key", "degraded"),
+        ("connected", "", "unhealthy"),
+    ],
+)
+def test_health_reports_dependency_status(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, mcp_status: str, llm_key: str, expected: str
+):
+    async def supabase_ok():
+        return {"status": "connected"}
+
+    async def mcp():
+        return {"status": mcp_status}
+
+    monkeypatch.setattr(health_router, "_check_supabase", supabase_ok)
+    monkeypatch.setattr(health_router, "_check_mcp", mcp)
+    monkeypatch.setattr(health_router.settings, "supabase_url", "https://example.supabase.co")
+    monkeypatch.setattr(health_router.settings, "supabase_key", "anon")
+    monkeypatch.setattr(health_router.settings, "llm_provider", "anthropic")
+    monkeypatch.setattr(health_router.settings, "anthropic_api_key", llm_key)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+
+    body = client.get("/health").json()
+
+    assert body["status"] == expected
+    assert body["dependencies"]["mcp"] == {"status": mcp_status}
 
 
 @pytest.mark.parametrize(
