@@ -43,6 +43,7 @@ def _message_to_response(msg: dict) -> MessageResponse:
         tools_used=tools_used if isinstance(tools_used, list) else None,
         tool_calls=tool_calls if isinstance(tool_calls, list) else None,
         metrics=metrics if isinstance(metrics, dict) else None,
+        interrupted=metadata.get("interrupted") is True,
     )
 
 

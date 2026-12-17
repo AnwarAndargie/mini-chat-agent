@@ -174,3 +174,43 @@ def test_stream_endpoint_reports_unexpected_errors_with_request_id(client: TestC
     events = [json.loads(line[len("data: ") :]) for line in res.text.split("\n\n") if line.startswith("data: ")]
     assert events[-1] == {"type": "error", "detail": "Something went wrong. Please try again.", "request_id": "req-42"}
     assert "database went away" not in res.text
+
+
+def test_stored_message_maps_tool_calls_metrics_and_interruption():
+    stored = {
+        "id": str(uuid4()),
+        "conversation_id": str(uuid4()),
+        "role": "assistant",
+        "content": "Partial",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "tool_calls": [
+            {"id": "c1", "tool": "get_top_news", "input": {}, "sources": [{"title": "T", "url": "https://x"}]}
+        ],
+        "metadata": {
+            "tools_used": ["get_top_news"],
+            "metrics": {"provider": "gemini", "latency_ms": 900},
+            "interrupted": True,
+        },
+    }
+
+    message = chat_router._message_to_response(stored)
+
+    assert message.tool_calls[0].sources[0].url == "https://x"
+    assert message.metrics.latency_ms == 900
+    assert message.interrupted is True
+
+
+def test_malformed_optional_message_fields_are_dropped():
+    stored = {
+        "id": str(uuid4()),
+        "conversation_id": str(uuid4()),
+        "role": "assistant",
+        "content": "Hi",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "tool_calls": "not a list",
+        "metadata": "not a dict",
+    }
+
+    message = chat_router._message_to_response(stored)
+
+    assert (message.tool_calls, message.metrics, message.tools_used, message.interrupted) == (None, None, None, False)

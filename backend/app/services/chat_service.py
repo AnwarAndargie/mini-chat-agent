@@ -168,9 +168,10 @@ async def send_message_stream(
     """
     Run one user turn, streaming the reply.
 
-    Yields `chunk` (answer text), `tool_start` and `tool_end` events as the agent
-    produces them, then one `done` event with the saved message and the turn's
-    metrics. Uses access_token so RLS sees the user.
+    Yields a `start` event with the conversation id, then `chunk` (answer text),
+    `tool_start` and `tool_end` events as the agent produces them, then one `done`
+    event with the saved message and the turn's metrics. Uses access_token so RLS
+    sees the user.
 
     If the client goes away mid-answer (the stream is closed or cancelled, as when
     the user presses Stop), the agent stops and the partial answer is saved,
@@ -187,6 +188,12 @@ async def send_message_stream(
     finished = False
 
     try:
+        # Sent first, so a client that stops a new conversation early still knows where it lives.
+        yield {
+            "type": "start",
+            "conversation_id": str(turn.conversation_id),
+            "conversation_created": turn.conversation_created,
+        }
         try:
             async for event in stream_agent_async(turn.content, turn.history):
                 metrics.observe(event)

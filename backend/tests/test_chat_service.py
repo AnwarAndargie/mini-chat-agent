@@ -127,7 +127,8 @@ async def test_stream_passes_prior_turns_without_the_current_message(store, agen
             ],
         }
     ]
-    assert [e["type"] for e in events] == ["tool_start", "tool_end", "chunk", "chunk", "done"]
+    assert [e["type"] for e in events] == ["start", "tool_start", "tool_end", "chunk", "chunk", "done"]
+    assert events[0] == {"type": "start", "conversation_id": conv_id, "conversation_created": False}
     done = events[-1]
     assert done["message"]["content"] == "Hello there"
     assert done["message"]["tool_calls"] == [STORED_CALL]
@@ -174,7 +175,7 @@ async def test_agent_failure_still_saves_a_reply(store, monkeypatch):
 
     events = [e async for e in chat_service.send_message_stream(USER_ID, "hi", None, access_token="tok")]
 
-    assert [e["type"] for e in events] == ["chunk", "chunk", "done"]
+    assert [e["type"] for e in events] == ["start", "chunk", "chunk", "done"]
     assert events[-1]["message"]["content"] == "Something went wrong while answering. Please try again."
 
 

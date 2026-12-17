@@ -14,6 +14,7 @@ Non-stream (POST /chat/message) returns:
 
 Stream (POST /chat/message/stream) returns Server-Sent Events (text/event-stream).
   Each event is a JSON line after "data: ":
+  - {"type": "start", "conversation_id": "...", "conversation_created": bool}   (first)
   - {"type": "chunk", "content": "..."}  (one or more; append to UI for real-time effect)
   - {"type": "tool_start", "id": "...", "tool": "..."}
   - {"type": "tool_end", "id": "...", "tool": "...", "input": {...}, "is_error": false,
@@ -101,6 +102,7 @@ class MessageResponse(BaseModel):
         default=None, description="Tool calls behind this reply, with their sources (assistant only)"
     )
     metrics: TurnMetricsResponse | None = Field(default=None, description="How the reply ran (assistant only)")
+    interrupted: bool = Field(default=False, description="The user stopped this reply before it finished")
 
     model_config = ConfigDict(from_attributes=True)
 
