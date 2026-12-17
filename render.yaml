@@ -1,0 +1,84 @@
+# Render Blueprint for Pulse: API, News & Trends MCP server and the static UI.
+#
+# Deploy: Render dashboard → New → Blueprint → pick this repository.
+# Values marked `sync: false` are asked for on the first deploy. Supabase (auth and
+# Postgres) stays hosted by Supabase; run the migration in
+# backend/app/services/db/supabase/migrations/ on your project first.
+#
+# After the first deploy, set VITE_API_URL on pulse-web to the API's URL and
+# CORS_ORIGINS on pulse-api to the web app's URL, then redeploy pulse-web
+# (the API URL is baked into the bundle at build time).
+
+services:
+  # FastAPI backend and agent.
+  - type: web
+    name: pulse-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health/live
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_FORMAT
+        value: json
+      - key: LLM_PROVIDER
+        value: anthropic
+      - key: ANTHROPIC_MODEL
+        value: claude-opus-5-5
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # host:port of the private MCP service; the backend talks to it over the private network.
+      - key: MCP_URL
+        fromService:
+          type: pserv
+          name: pulse-mcp
+          property: hostport
+
+  # Google News & Trends MCP server. Private: reachable only from the API.
+  - type: pserv
+    name: pulse-mcp
+    runtime: docker
+    rootDir: google-news-trends-mcp
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    envVars:
+      - key: PORT
+        value: "8080"
+
+  # React UI as a static site.
+  - type: web
+    name: pulse-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        sync: false
+    routes:
+      # Client-side routing: every path serves the app.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
