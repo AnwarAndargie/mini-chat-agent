@@ -89,11 +89,17 @@ scraper = cloudscraper.create_scraper(
     debug=False,
 )
 
-google_news = GNews(
-    language="en",
-)
-
 ProgressCallback = Callable[[float, Optional[float]], Awaitable[None]]
+
+# Articles are downloaded concurrently, but bounded: each one may fall back to a headless browser page.
+MAX_CONCURRENT_DOWNLOADS = 5
+# Upper bound for fetching and parsing one article, so a single slow site cannot stall a whole request.
+ARTICLE_TIMEOUT_SECONDS = 20.0
+
+
+def news_client(period: int, max_results: int) -> GNews:
+    """A GNews client for one request; a shared instance would let concurrent requests overwrite each other's window."""
+    return GNews(language="en", period=f"{period}d", max_results=max_results)
 
 
 class BrowserManager(AsyncContextDecorator):
@@ -198,36 +204,59 @@ async def download_article(url: str) -> newspaper.Article | None:
     """
     Download an article from a given URL using newspaper4k and cloudscraper (async).
     """
-    if not (url := decode_url(url)):
+    if not (url := await asyncio.to_thread(decode_url, url)):
         return None
-    article = download_article_with_scraper(url)
+    article = await asyncio.to_thread(download_article_with_scraper, url)
     if article is None or not article.text:
         article = await download_article_with_playwright(url)
     return article
+
+
+def _prepare_article(article: newspaper.Article, nlp: bool) -> newspaper.Article:
+    article.parse()
+    if nlp:
+        article.nlp()
+    return article
+
+
+async def _fetch_article(url: str, nlp: bool) -> newspaper.Article | None:
+    article = await download_article(url)
+    if article is None or not article.text:
+        return None
+    return await asyncio.to_thread(_prepare_article, article, nlp)
 
 
 async def process_gnews_articles(
     gnews_articles: list[dict],
     nlp: bool = True,
     report_progress: Optional[ProgressCallback] = None,
+    *,
+    max_concurrency: int = MAX_CONCURRENT_DOWNLOADS,
+    timeout: float = ARTICLE_TIMEOUT_SECONDS,
 ) -> list[newspaper.Article]:
     """
-    Process a list of Google News articles and download them (async).
-    Optionally report progress via report_progress callback.
+    Download and parse Google News articles concurrently, keeping the feed's order.
+
+    Articles that fail, time out or have no text are skipped. Progress is reported as each article finishes.
     """
-    articles = []
+    semaphore = asyncio.Semaphore(max_concurrency)
     total = len(gnews_articles)
-    for idx, gnews_article in enumerate(gnews_articles):
-        article = await download_article(gnews_article["url"])
-        if article is None or not article.text:
-            continue
-        article.parse()
-        if nlp:
-            article.nlp()
-        articles.append(article)
+    finished = 0
+
+    async def fetch(gnews_article: dict) -> newspaper.Article | None:
+        nonlocal finished
+        async with semaphore:
+            try:
+                article = await asyncio.wait_for(_fetch_article(gnews_article["url"], nlp), timeout)
+            except Exception:
+                article = None
+        finished += 1
         if report_progress:
-            await report_progress(idx, total)
-    return articles
+            await report_progress(finished, total)
+        return article
+
+    results = await asyncio.gather(*(fetch(gnews_article) for gnews_article in gnews_articles))
+    return [article for article in results if article is not None]
 
 
 async def fetch_news_by_keyword(
@@ -240,9 +269,8 @@ async def fetch_news_by_keyword(
     """
     Find articles by keyword using Google News.
     """
-    google_news.period = f"{period}d"
-    google_news.max_results = max_results
-    gnews_articles = google_news.get_news(keyword)
+    client = news_client(period, max_results)
+    gnews_articles = await asyncio.to_thread(client.get_news, keyword)
     if not gnews_articles:
         return []
     return await process_gnews_articles(gnews_articles, nlp=nlp, report_progress=report_progress)
@@ -257,9 +285,8 @@ async def fetch_top_news(
     """
     Get top news stories from Google News.
     """
-    google_news.period = f"{period}d"
-    google_news.max_results = max_results
-    gnews_articles = google_news.get_top_news()
+    client = news_client(period, max_results)
+    gnews_articles = await asyncio.to_thread(client.get_top_news)
     if not gnews_articles:
         return []
     return await process_gnews_articles(gnews_articles, nlp=nlp, report_progress=report_progress)
@@ -273,9 +300,8 @@ async def fetch_news_by_location(
     report_progress: Optional[ProgressCallback] = None,
 ) -> list[newspaper.Article]:
     """Find articles by location using Google News."""
-    google_news.period = f"{period}d"
-    google_news.max_results = max_results
-    gnews_articles = google_news.get_news_by_location(location)
+    client = news_client(period, max_results)
+    gnews_articles = await asyncio.to_thread(client.get_news_by_location, location)
     if not gnews_articles:
         return []
     return await process_gnews_articles(gnews_articles, nlp=nlp, report_progress=report_progress)
@@ -299,12 +325,28 @@ async def fetch_news_by_topic(
     GEOLOGY, PALEONTOLOGY, SOCIAL SCIENCES, EDUCATION, JOBS, ONLINE EDUCATION, HIGHER EDUCATION,
     VEHICLES, ARTS-DESIGN, BEAUTY, FOOD, TRAVEL, SHOPPING, HOME, OUTDOORS, FASHION.
     """
-    google_news.period = f"{period}d"
-    google_news.max_results = max_results
-    gnews_articles = google_news.get_news_by_topic(topic)
+    client = news_client(period, max_results)
+    gnews_articles = await asyncio.to_thread(client.get_news_by_topic, topic)
     if not gnews_articles:
         return []
     return await process_gnews_articles(gnews_articles, nlp=nlp, report_progress=report_progress)
+
+
+_VOLUME_SUFFIXES = {"K": 1_000, "M": 1_000_000, "B": 1_000_000_000}
+
+
+def volume_to_int(volume: str | int | None) -> int:
+    """Turn Google Trends traffic such as "2000+", "200K+" or "1,000+" into a number to sort by (0 if unknown)."""
+    if isinstance(volume, int):
+        return volume
+    text = (volume or "").strip().upper().rstrip("+").replace(",", "")
+    multiplier = _VOLUME_SUFFIXES.get(text[-1:], 1)
+    if multiplier != 1:
+        text = text[:-1]
+    try:
+        return int(float(text) * multiplier)
+    except ValueError:
+        return 0
 
 
 @overload
@@ -320,8 +362,8 @@ async def fetch_trending_terms(geo: str = "US", full_data: bool = False) -> list
     Returns google trends for a specific geo location.
     """
     try:
-        trends = cast(list[TrendKeywordLite], tr.trending_now_by_rss(geo=geo))
-        trends = sorted(trends, key=lambda tt: int(tt.volume[:-1]), reverse=True)
+        trends = cast(list[TrendKeywordLite], await asyncio.to_thread(tr.trending_now_by_rss, geo=geo))
+        trends = sorted(trends, key=lambda tt: volume_to_int(tt.volume), reverse=True)
         if not full_data:
             return [{"keyword": trend.keyword, "volume": trend.volume} for trend in trends]
         return trends

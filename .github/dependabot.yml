@@ -13,6 +13,14 @@ updates:
       python:
         patterns: ["*"]
 
+  - package-ecosystem: pip
+    directory: /google-news-trends-mcp
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+
   - package-ecosystem: npm
     directory: /frontend
     schedule:
