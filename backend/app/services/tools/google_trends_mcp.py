@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # MCP endpoint and protocol
 # -----------------------------------------------------------------------------
 
+
 def _mcp_endpoint() -> str:
     base = (settings.mcp_url or "").rstrip("/")
     return f"{base}/mcp/" if base else ""
@@ -34,7 +35,7 @@ _mcp_session_cache: dict[str, str] = {}
 _mcp_session_lock: asyncio.Lock = asyncio.Lock()
 
 
-def _auth_headers(session_id: Optional[str] = None) -> dict[str, str]:
+def _auth_headers(session_id: str | None = None) -> dict[str, str]:
     h: dict[str, str] = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
@@ -47,7 +48,7 @@ def _auth_headers(session_id: Optional[str] = None) -> dict[str, str]:
     return h
 
 
-async def _ensure_mcp_session(url: str, timeout: float) -> Optional[str]:
+async def _ensure_mcp_session(url: str, timeout: float) -> str | None:  # noqa: ASYNC109 - HTTP client timeout
     """Run MCP initialize handshake if needed; return session ID for use in tool calls."""
     async with _mcp_session_lock:
         if url in _mcp_session_cache:
@@ -91,7 +92,7 @@ async def _ensure_mcp_session(url: str, timeout: float) -> Optional[str]:
 # -----------------------------------------------------------------------------
 
 
-def _jsonrpc_request(method: str, params: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def _jsonrpc_request(method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
         "id": str(uuid.uuid4()),
@@ -147,8 +148,8 @@ async def _call_mcp_tool_async(
     tool_name: str,
     arguments: dict[str, Any],
     *,
-    timeout_seconds: Optional[int] = None,
-    retries: Optional[int] = None,
+    timeout_seconds: int | None = None,
+    retries: int | None = None,
 ) -> dict[str, Any]:
     """
     Call a single tool on the Google Trends MCP server over HTTP.
@@ -235,7 +236,7 @@ async def get_google_trends_async(
     geo: str = "US",
     full_data: bool = False,
     *,
-    timeout_seconds: Optional[int] = None,
+    timeout_seconds: int | None = None,
 ) -> dict[str, Any]:
     """
     Fetch trending terms from Google Trends via the MCP server (async).

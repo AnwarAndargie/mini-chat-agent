@@ -12,7 +12,6 @@ from app.services.agent import anthropic_agent
 from app.services.agent.tools import AgentTool, TrendsInput, WebSearchInput
 from tests.fakes import FakeAnthropicAPI, message_stream
 
-
 FALLBACK_BLOCK = {
     "type": "fallback",
     "from": {"model": "claude-opus-5-5"},
@@ -69,13 +68,15 @@ async def test_streams_plain_answer_and_sends_expected_request(claude_api: FakeA
 
 
 async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnthropicAPI, trends_calls):
-    claude_api.stream(message_stream(
-        [
-            {"type": "thinking", "thinking": "", "signature": "sig-abc"},
-            {"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "UK"}},
-        ],
-        stop_reason="tool_use",
-    ))
+    claude_api.stream(
+        message_stream(
+            [
+                {"type": "thinking", "thinking": "", "signature": "sig-abc"},
+                {"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "UK"}},
+            ],
+            stop_reason="tool_use",
+        )
+    )
     claude_api.stream(message_stream([{"type": "text", "text": "The cup final is trending."}]))
 
     events = await collect(anthropic_agent.stream_claude("What's trending in the UK?", []))
@@ -101,10 +102,12 @@ async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnt
 
 
 async def test_invalid_tool_input_returns_error_result(claude_api: FakeAnthropicAPI, trends_calls):
-    claude_api.stream(message_stream(
-        [{"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "Narnia"}}],
-        stop_reason="tool_use",
-    ))
+    claude_api.stream(
+        message_stream(
+            [{"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "Narnia"}}],
+            stop_reason="tool_use",
+        )
+    )
     claude_api.stream(message_stream([{"type": "text", "text": "Which country did you mean?"}]))
 
     events = await collect(anthropic_agent.stream_claude("trends in Narnia", []))
@@ -117,17 +120,19 @@ async def test_invalid_tool_input_returns_error_result(claude_api: FakeAnthropic
 
 
 async def test_mid_turn_fallback_echoes_only_what_the_api_accepts(claude_api: FakeAnthropicAPI, trends_calls):
-    claude_api.stream(message_stream(
-        [
-            {"type": "thinking", "thinking": "", "signature": "declined"},
-            {"type": "text", "text": "Let me check."},
-            FALLBACK_BLOCK,
-            {"type": "thinking", "thinking": "", "signature": "fallback-model"},
-            {"type": "tool_use", "id": "toolu_9", "name": "google_trends", "input": {"geo": "DE"}},
-        ],
-        stop_reason="tool_use",
-        model="claude-opus-4-8",
-    ))
+    claude_api.stream(
+        message_stream(
+            [
+                {"type": "thinking", "thinking": "", "signature": "declined"},
+                {"type": "text", "text": "Let me check."},
+                FALLBACK_BLOCK,
+                {"type": "thinking", "thinking": "", "signature": "fallback-model"},
+                {"type": "tool_use", "id": "toolu_9", "name": "google_trends", "input": {"geo": "DE"}},
+            ],
+            stop_reason="tool_use",
+            model="claude-opus-4-8",
+        )
+    )
     claude_api.stream(message_stream([{"type": "text", "text": " Done."}], model="claude-opus-4-8"))
 
     events = await collect(anthropic_agent.stream_claude("trends in Germany", []))
@@ -149,10 +154,12 @@ async def test_refusal_before_output_gives_message(claude_api: FakeAnthropicAPI,
 
 
 async def test_tool_input_cut_off_is_never_run(claude_api: FakeAnthropicAPI, trends_calls):
-    claude_api.stream(message_stream(
-        [{"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "US"}}],
-        stop_reason="max_tokens",
-    ))
+    claude_api.stream(
+        message_stream(
+            [{"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "US"}}],
+            stop_reason="max_tokens",
+        )
+    )
 
     events = await collect(anthropic_agent.stream_claude("trends", []))
 
@@ -171,10 +178,12 @@ async def test_rate_limit_becomes_friendly_message(claude_api: FakeAnthropicAPI,
 async def test_stops_at_max_iterations(claude_api: FakeAnthropicAPI, trends_calls, monkeypatch):
     monkeypatch.setattr(settings, "agent_max_iterations", 2)
     for i in range(2):
-        claude_api.stream(message_stream(
-            [{"type": "tool_use", "id": f"toolu_{i}", "name": "google_trends", "input": {"geo": "US"}}],
-            stop_reason="tool_use",
-        ))
+        claude_api.stream(
+            message_stream(
+                [{"type": "tool_use", "id": f"toolu_{i}", "name": "google_trends", "input": {"geo": "US"}}],
+                stop_reason="tool_use",
+            )
+        )
 
     events = await collect(anthropic_agent.stream_claude("loop forever", []))
 
@@ -207,18 +216,24 @@ def test_history_must_start_with_user_turn():
 
 
 def test_echo_content_drops_declined_attempt_before_fallback():
-    message = BetaMessage.model_validate({
-        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-4-8",
-        "stop_reason": "end_turn", "stop_sequence": None,
-        "usage": {"input_tokens": 1, "output_tokens": 1},
-        "content": [
-            {"type": "thinking", "thinking": "", "signature": "s1"},
-            {"type": "text", "text": "Partial "},
-            FALLBACK_BLOCK,
-            {"type": "thinking", "thinking": "", "signature": "s2"},
-            {"type": "text", "text": "answer"},
-        ],
-    })
+    message = BetaMessage.model_validate(
+        {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-4-8",
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "s1"},
+                {"type": "text", "text": "Partial "},
+                FALLBACK_BLOCK,
+                {"type": "thinking", "thinking": "", "signature": "s2"},
+                {"type": "text", "text": "answer"},
+            ],
+        }
+    )
 
     kept = anthropic_agent.echo_content(message.content)
 
@@ -227,10 +242,16 @@ def test_echo_content_drops_declined_attempt_before_fallback():
 
 
 def test_echo_content_without_fallback_is_unchanged():
-    message = BetaMessage.model_validate({
-        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
-        "stop_reason": "end_turn", "stop_sequence": None,
-        "usage": {"input_tokens": 1, "output_tokens": 1},
-        "content": [{"type": "thinking", "thinking": "", "signature": "s1"}, {"type": "text", "text": "hi"}],
-    })
+    message = BetaMessage.model_validate(
+        {
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-5-5",
+            "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "content": [{"type": "thinking", "thinking": "", "signature": "s1"}, {"type": "text", "text": "hi"}],
+        }
+    )
     assert anthropic_agent.echo_content(message.content) == list(message.content)

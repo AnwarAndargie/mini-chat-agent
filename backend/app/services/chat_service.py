@@ -9,18 +9,20 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Callable, Optional, TypeVar
+from collections.abc import Callable
+from typing import Any, TypeVar
 from uuid import UUID
 
 import httpx
 
+from app.services.agent import invoke_agent_async, stream_agent_async
 from app.services.db import Conversation, Message
 from app.services.db.supabase_client import get_supabase_client_for_user
-from app.services.agent import invoke_agent_async, stream_agent_async
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
 
 # Connection errors that may be transient (Supabase/PostgREST "Server disconnected").
 def _is_connection_error(exc: BaseException) -> bool:
@@ -28,6 +30,7 @@ def _is_connection_error(exc: BaseException) -> bool:
         return True
     try:
         import httpcore
+
         if isinstance(exc, httpcore.RemoteProtocolError):
             return True
     except ImportError:
@@ -41,7 +44,7 @@ def _is_connection_error(exc: BaseException) -> bool:
 
 def _with_retry_on_disconnect(fn: Callable[[], T], max_attempts: int = 2) -> T:
     """Run fn(); on connection/disconnect errors, retry once after a short delay."""
-    last: Optional[BaseException] = None
+    last: BaseException | None = None
     for attempt in range(max_attempts):
         try:
             return fn()
@@ -55,11 +58,12 @@ def _with_retry_on_disconnect(fn: Callable[[], T], max_attempts: int = 2) -> T:
     assert last is not None
     raise last
 
+
 # Default number of recent messages to pass to the agent for context
 DEFAULT_AGENT_HISTORY_LIMIT = 20
 
 
-def _parse_uuid(value: Any) -> Optional[UUID]:
+def _parse_uuid(value: Any) -> UUID | None:
     """Parse a string or UUID to UUID; return None if invalid."""
     if value is None:
         return None
@@ -90,8 +94,8 @@ def _load_agent_history(
 async def send_message(
     user_id: UUID,
     content: str,
-    conversation_id: Optional[UUID] = None,
-    access_token: Optional[str] = None,
+    conversation_id: UUID | None = None,
+    access_token: str | None = None,
 ) -> dict[str, Any]:
     """
     Process a user message: create or use a conversation, persist the user message,
@@ -180,8 +184,8 @@ async def send_message(
 async def send_message_stream(
     user_id: UUID,
     content: str,
-    conversation_id: Optional[UUID] = None,
-    access_token: Optional[str] = None,
+    conversation_id: UUID | None = None,
+    access_token: str | None = None,
 ):
     """
     Same as send_message but streams the assistant reply chunk-by-chunk.
@@ -278,7 +282,7 @@ def list_conversations(
     user_id: UUID,
     limit: int = 50,
     offset: int = 0,
-    access_token: Optional[str] = None,
+    access_token: str | None = None,
 ) -> list[dict[str, Any]]:
     """
     List conversations for a user, newest first. Uses access_token for RLS.
@@ -308,8 +312,8 @@ def get_messages(
     user_id: UUID,
     limit: int = 100,
     offset: int = 0,
-    access_token: Optional[str] = None,
-) -> tuple[Optional[dict], list[dict[str, Any]]]:
+    access_token: str | None = None,
+) -> tuple[dict | None, list[dict[str, Any]]]:
     """
     Get messages for a conversation. Ensures the conversation belongs to the user. Uses access_token for RLS.
 
@@ -333,7 +337,7 @@ def get_messages(
     conv_repo = Conversation(client=client)
     msg_repo = Message(client=client)
 
-    def _fetch_conv() -> Optional[dict]:
+    def _fetch_conv() -> dict | None:
         return conv_repo.get_by_id(conv_id, user_id)
 
     conv = _with_retry_on_disconnect(_fetch_conv)

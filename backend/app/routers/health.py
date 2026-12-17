@@ -1,82 +1,59 @@
 """Health check router"""
 
-from fastapi import APIRouter, HTTPException
-from typing import Dict, Any
+from typing import Any
 
-from app.services.db.supabase_client import get_supabase_client
+from fastapi import APIRouter
+
 from app.core import settings
+from app.services.db.supabase_client import get_supabase_client
 
 router = APIRouter()
 
 
 @router.get("")
-async def health_check() -> Dict[str, Any]:
+async def health_check() -> dict[str, Any]:
     """
     Health check endpoint with dependency status
-    
+
     Returns:
         Dictionary with health status and dependency checks
     """
-    health_status = {
-        "status": "healthy",
-        "service": "LangChain Chatbot API",
-        "version": "1.0.0",
-        "dependencies": {}
-    }
+    health_status = {"status": "healthy", "service": "LangChain Chatbot API", "version": "1.0.0", "dependencies": {}}
 
     # Check Supabase connection
     try:
         client = get_supabase_client()
         # Simple query to test connection
         client.table("conversations").select("id").limit(1).execute()
-        health_status["dependencies"]["supabase"] = {
-            "status": "connected",
-            "url": settings.supabase_url
-        }
+        health_status["dependencies"]["supabase"] = {"status": "connected", "url": settings.supabase_url}
     except Exception as e:
-        health_status["dependencies"]["supabase"] = {
-            "status": "disconnected",
-            "error": str(e)
-        }
+        health_status["dependencies"]["supabase"] = {"status": "disconnected", "error": str(e)}
         health_status["status"] = "degraded"
 
     # Check MCP service (Google Trends)
     try:
         import httpx
+
         async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(
-                f"{settings.mcp_url}/healthz",
-                follow_redirects=True
-            )
+            response = await client.get(f"{settings.mcp_url}/healthz", follow_redirects=True)
             if response.status_code == 200:
-                health_status["dependencies"]["mcp"] = {
-                    "status": "connected",
-                    "url": settings.mcp_url
-                }
+                health_status["dependencies"]["mcp"] = {"status": "connected", "url": settings.mcp_url}
             else:
                 health_status["dependencies"]["mcp"] = {
                     "status": "unavailable",
                     "url": settings.mcp_url,
-                    "status_code": response.status_code
+                    "status_code": response.status_code,
                 }
                 health_status["status"] = "degraded"
     except Exception as e:
-        health_status["dependencies"]["mcp"] = {
-            "status": "disconnected",
-            "url": settings.mcp_url,
-            "error": str(e)
-        }
+        health_status["dependencies"]["mcp"] = {"status": "disconnected", "url": settings.mcp_url, "error": str(e)}
         health_status["status"] = "degraded"
 
     # Check configuration
     config_status = {
         "supabase_configured": bool(settings.supabase_url and settings.supabase_key),
         "llm_provider": settings.llm_provider,
-        "llm_model": (
-            settings.anthropic_model
-            if settings.llm_provider == "anthropic"
-            else settings.gemini_model
-        ),
+        "llm_model": (settings.anthropic_model if settings.llm_provider == "anthropic" else settings.gemini_model),
         "llm_configured": settings.llm_configured,
         "tavily_configured": bool(settings.tavily_api_key),
     }

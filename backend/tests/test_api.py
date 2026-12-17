@@ -63,7 +63,7 @@ def test_stream_endpoint_emits_sse_events(client: TestClient, monkeypatch: pytes
 
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("text/event-stream")
-    events = [json.loads(line[len("data: "):]) for line in res.text.split("\n\n") if line.startswith("data: ")]
+    events = [json.loads(line[len("data: ") :]) for line in res.text.split("\n\n") if line.startswith("data: ")]
     assert [e["type"] for e in events] == ["tool_start", "chunk", "done"]
     assert seen == {"user_id": USER_ID, "content": "hello", "token": "good-token"}
 

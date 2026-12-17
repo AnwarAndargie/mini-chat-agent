@@ -44,10 +44,12 @@ def test_web_search_query_is_stripped_and_required():
 
 
 def test_format_search_result_with_answer_and_sources():
-    out = tools.format_search_result({
-        "answer": "42",
-        "results": [{"title": "Guide", "url": "https://x.test", "content": "deep thought"}],
-    })
+    out = tools.format_search_result(
+        {
+            "answer": "42",
+            "results": [{"title": "Guide", "url": "https://x.test", "content": "deep thought"}],
+        }
+    )
     assert out.startswith("Answer: 42")
     assert "Guide (https://x.test): deep thought" in out
 

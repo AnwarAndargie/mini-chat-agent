@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -63,10 +64,7 @@ class WebSearchInput(BaseModel):
 class TrendsInput(BaseModel):
     geo: str = Field(
         "US",
-        description=(
-            "ISO 3166-1 alpha-2 country code, e.g. US, GB, IN, DE, JP. "
-            "Use GB for the United Kingdom."
-        ),
+        description=("ISO 3166-1 alpha-2 country code, e.g. US, GB, IN, DE, JP. Use GB for the United Kingdom."),
     )
 
     @field_validator("geo")
@@ -86,9 +84,7 @@ class TrendsInput(BaseModel):
 
 def describe_validation_error(error: ValidationError) -> str:
     """Tool-input validation failure, phrased so the model can correct its next call."""
-    problems = "; ".join(
-        f"{'.'.join(str(p) for p in e['loc']) or 'input'}: {e['msg']}" for e in error.errors()
-    )
+    problems = "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'input'}: {e['msg']}" for e in error.errors())
     return f"Invalid input: {problems}"
 
 
@@ -96,10 +92,7 @@ def format_search_result(payload: dict[str, Any]) -> str:
     if payload.get("error"):
         return f"Search error: {payload['error']}"
     results = payload.get("results") or []
-    lines = [
-        f"- {r.get('title', '')} ({r.get('url', '')}): {str(r.get('content', ''))[:300]}"
-        for r in results[:5]
-    ]
+    lines = [f"- {r.get('title', '')} ({r.get('url', '')}): {str(r.get('content', ''))[:300]}" for r in results[:5]]
     answer = payload.get("answer")
     if answer:
         return f"Answer: {answer}\n\nSources:\n" + "\n".join(lines)

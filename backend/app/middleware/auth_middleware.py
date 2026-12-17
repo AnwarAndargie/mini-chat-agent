@@ -1,8 +1,7 @@
 """Authentication middleware for protecting routes"""
 
-from typing import Optional
-from fastapi import Request, HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import HTTPException, Request, status
+from fastapi.security import HTTPBearer
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
@@ -21,13 +20,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         # Extract token from Authorization header
-        authorization: Optional[str] = request.headers.get("Authorization")
-        
+        authorization: str | None = request.headers.get("Authorization")
+
         if not authorization:
             return Response(
                 content='{"detail":"Missing authorization header"}',
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                media_type="application/json"
+                media_type="application/json",
             )
 
         # Extract Bearer token
@@ -39,7 +38,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return Response(
                 content='{"detail":"Invalid authorization header format. Expected: Bearer <token>"}',
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                media_type="application/json"
+                media_type="application/json",
             )
 
         # Verify Supabase JWT so RLS can use auth.uid() for DB operations
@@ -48,7 +47,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return Response(
                 content='{"detail":"Invalid or expired token"}',
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                media_type="application/json"
+                media_type="application/json",
             )
 
         user_id = user_data.get("id")
@@ -57,7 +56,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return Response(
                 content='{"detail":"Invalid token payload"}',
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                media_type="application/json"
+                media_type="application/json",
             )
 
         # Inject user context into request state (token is Supabase access_token for RLS)
@@ -82,18 +81,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
 def get_current_user(request: Request) -> dict:
     """
     Dependency function to get current authenticated user from request state
-    
+
     Usage:
         @router.get("/protected")
         async def protected_route(user: dict = Depends(get_current_user)):
             user_id = user["user_id"]
     """
     if not hasattr(request.state, "user_id"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated"
-        )
-    
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
     return {
         "user_id": request.state.user_id,
         "email": getattr(request.state, "email", ""),

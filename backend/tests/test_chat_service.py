@@ -100,18 +100,18 @@ async def test_stream_passes_prior_turns_without_the_current_message(store, agen
     conv_id = seed_conversation(store)
 
     events = [
-        e async for e in chat_service.send_message_stream(
-            USER_ID, "  new question ", UUID(conv_id), access_token="tok"
-        )
+        e async for e in chat_service.send_message_stream(USER_ID, "  new question ", UUID(conv_id), access_token="tok")
     ]
 
-    assert agent_calls == [{
-        "input": "new question",
-        "history": [
-            {"role": "user", "content": "earlier question"},
-            {"role": "assistant", "content": "earlier answer"},
-        ],
-    }]
+    assert agent_calls == [
+        {
+            "input": "new question",
+            "history": [
+                {"role": "user", "content": "earlier question"},
+                {"role": "assistant", "content": "earlier answer"},
+            ],
+        }
+    ]
     assert [e["type"] for e in events] == ["tool_start", "chunk", "chunk", "done"]
     done = events[-1]
     assert done["message"]["content"] == "Hello there"

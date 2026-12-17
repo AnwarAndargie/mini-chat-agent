@@ -22,7 +22,6 @@ Stream (POST /chat/message/stream) returns Server-Sent Events (text/event-stream
 """
 
 from datetime import datetime
-from typing import List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -32,7 +31,7 @@ class SendMessageRequest(BaseModel):
     """Request body for sending a chat message."""
 
     message: str = Field(..., min_length=1, description="User message content")
-    conversation_id: Optional[UUID] = Field(
+    conversation_id: UUID | None = Field(
         default=None,
         description="Conversation to reply in; omit to start a new conversation",
     )
@@ -58,7 +57,7 @@ class MessageResponse(BaseModel):
     role: str = Field(..., description="'user', 'assistant', or 'system'")
     content: str
     timestamp: datetime
-    tools_used: Optional[List[str]] = Field(default=None, description="Tools used for this reply (assistant only)")
+    tools_used: list[str] | None = Field(default=None, description="Tools used for this reply (assistant only)")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -74,7 +73,7 @@ class ConversationResponse(BaseModel):
     """Conversation summary for list endpoints."""
 
     id: UUID
-    title: Optional[str] = None
+    title: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -85,7 +84,7 @@ class ConversationListResponse(BaseModel):
     """List of conversations with optional pagination metadata."""
 
     conversations: list[ConversationResponse]
-    total: Optional[int] = Field(default=None, description="Total count when available")
+    total: int | None = Field(default=None, description="Total count when available")
 
 
 class MessageListResponse(BaseModel):

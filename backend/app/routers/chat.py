@@ -8,8 +8,6 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
-logger = logging.getLogger(__name__)
-
 from app.middleware import get_current_user
 from app.schemas.chat import (
     ConversationListResponse,
@@ -21,6 +19,7 @@ from app.schemas.chat import (
 )
 from app.services import chat_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 

@@ -1,6 +1,7 @@
 """Supabase client initialization and connection"""
 
-from supabase import create_client, Client
+from supabase import Client, create_client
+
 from app.core import settings
 
 _cached_client: Client | None = None
@@ -44,7 +45,5 @@ def get_supabase_admin_client() -> Client:
     if _cached_admin_client is None:
         if not settings.supabase_url or not settings.supabase_service_role_key:
             raise RuntimeError("Supabase URL and service role key must be set")
-        _cached_admin_client = create_client(
-            settings.supabase_url, settings.supabase_service_role_key
-        )
+        _cached_admin_client = create_client(settings.supabase_url, settings.supabase_service_role_key)
     return _cached_admin_client

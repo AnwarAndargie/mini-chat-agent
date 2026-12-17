@@ -45,23 +45,44 @@ def message_stream(
             events.append({"type": "content_block_start", "index": i, "content_block": {"type": "text", "text": ""}})
             for word in block["text"].split(" "):
                 piece = word if word == block["text"].split(" ")[0] else " " + word
-                events.append({"type": "content_block_delta", "index": i,
-                               "delta": {"type": "text_delta", "text": piece}})
+                events.append(
+                    {"type": "content_block_delta", "index": i, "delta": {"type": "text_delta", "text": piece}}
+                )
         elif kind == "tool_use":
             start = {**block, "input": {}}
             events.append({"type": "content_block_start", "index": i, "content_block": start})
-            events.append({"type": "content_block_delta", "index": i,
-                           "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}})
+            events.append(
+                {
+                    "type": "content_block_delta",
+                    "index": i,
+                    "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])},
+                }
+            )
         elif kind == "thinking":
-            events.append({"type": "content_block_start", "index": i,
-                           "content_block": {"type": "thinking", "thinking": "", "signature": ""}})
-            events.append({"type": "content_block_delta", "index": i,
-                           "delta": {"type": "signature_delta", "signature": block["signature"]}})
+            events.append(
+                {
+                    "type": "content_block_start",
+                    "index": i,
+                    "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+                }
+            )
+            events.append(
+                {
+                    "type": "content_block_delta",
+                    "index": i,
+                    "delta": {"type": "signature_delta", "signature": block["signature"]},
+                }
+            )
         else:
             events.append({"type": "content_block_start", "index": i, "content_block": block})
         events.append({"type": "content_block_stop", "index": i})
-    events.append({"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
-                   "usage": {"output_tokens": 20}})
+    events.append(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+            "usage": {"output_tokens": 20},
+        }
+    )
     events.append({"type": "message_stop"})
     return sse(*events)
 
@@ -75,9 +96,7 @@ class FakeAnthropicAPI:
         self.headers: list[dict[str, str]] = []
 
     def stream(self, body: bytes) -> None:
-        self.responses.append(
-            lambda: httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"})
-        )
+        self.responses.append(lambda: httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"}))
 
     def error(self, status: int, error_type: str, message: str = "error") -> None:
         payload = {"type": "error", "error": {"type": error_type, "message": message}}

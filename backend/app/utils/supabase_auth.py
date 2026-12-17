@@ -1,18 +1,17 @@
 """Supabase authentication operations"""
 
-from typing import Optional, Tuple
 from uuid import UUID
 
-from app.core import settings
 from app.services.db.supabase_client import get_supabase_client
 
 
 class AuthRateLimitError(Exception):
     """Raised when Supabase auth rate limit is exceeded."""
+
     pass
 
 
-def signup_user(email: str, password: str) -> Tuple[Optional[dict], Optional[str]]:
+def signup_user(email: str, password: str) -> tuple[dict | None, str | None]:
     """
     Register a new user with Supabase Auth.
     When Confirm email is enabled: new user gets user + no session (confirmation sent);
@@ -21,10 +20,12 @@ def signup_user(email: str, password: str) -> Tuple[Optional[dict], Optional[str
     """
     try:
         client = get_supabase_client()
-        response = client.auth.sign_up({
-            "email": email,
-            "password": password,
-        })
+        response = client.auth.sign_up(
+            {
+                "email": email,
+                "password": password,
+            }
+        )
         if not response.user:
             return None, "Failed to create user"
         session = getattr(response, "session", None)
@@ -45,22 +46,20 @@ def signup_user(email: str, password: str) -> Tuple[Optional[dict], Optional[str
     except Exception as e:
         err = str(e).lower()
         if "rate limit" in err or "rate_limit" in err:
-            raise AuthRateLimitError(
-                "Too many sign-up attempts. Please try again in an hour."
-            ) from e
+            raise AuthRateLimitError("Too many sign-up attempts. Please try again in an hour.") from e
         if "already registered" in err or "already exists" in err or "duplicate" in err:
             return None, "An account with this email already exists. Please sign in."
         return None, str(e)
 
 
-def signin_user(email: str, password: str) -> Tuple[Optional[dict], Optional[str]]:
+def signin_user(email: str, password: str) -> tuple[dict | None, str | None]:
     """
     Sign in a user with Supabase Auth
-    
+
     Args:
         email: User email address
         password: User password
-        
+
     Returns:
         Tuple of (auth_data, error_message)
         - auth_data: Dictionary with user and session info if successful, None otherwise
@@ -68,11 +67,13 @@ def signin_user(email: str, password: str) -> Tuple[Optional[dict], Optional[str
     """
     try:
         client = get_supabase_client()
-        response = client.auth.sign_in_with_password({
-            "email": email,
-            "password": password,
-        })
-        
+        response = client.auth.sign_in_with_password(
+            {
+                "email": email,
+                "password": password,
+            }
+        )
+
         if response.user and response.session:
             return {
                 "user": {
@@ -85,14 +86,12 @@ def signin_user(email: str, password: str) -> Tuple[Optional[dict], Optional[str
             }, None
         else:
             return None, "Invalid credentials"
-            
+
     except Exception as e:
         error_msg = str(e)
         err_lower = error_msg.lower()
         if "rate limit" in err_lower or "rate_limit" in err_lower:
-            raise AuthRateLimitError(
-                "Too many login attempts. Please try again in an hour."
-            ) from e
+            raise AuthRateLimitError("Too many login attempts. Please try again in an hour.") from e
         if "email not confirmed" in err_lower:
             return None, "Email not confirmed. Please check your inbox and click the confirmation link."
         if "invalid login credentials" in err_lower:
@@ -100,13 +99,13 @@ def signin_user(email: str, password: str) -> Tuple[Optional[dict], Optional[str
         return None, error_msg
 
 
-def verify_supabase_token(token: str) -> Tuple[Optional[dict], Optional[str]]:
+def verify_supabase_token(token: str) -> tuple[dict | None, str | None]:
     """
     Verify a Supabase JWT token and get user information
-    
+
     Args:
         token: Supabase JWT token
-        
+
     Returns:
         Tuple of (user_data, error_message)
         - user_data: User dictionary if token is valid, None otherwise
@@ -115,10 +114,10 @@ def verify_supabase_token(token: str) -> Tuple[Optional[dict], Optional[str]]:
     try:
         # Create a client and set the session token
         client = get_supabase_client()
-        
+
         # Get the current user using the token
         user_response = client.auth.get_user(token)
-        
+
         if user_response and user_response.user:
             return {
                 "id": UUID(user_response.user.id),
@@ -126,7 +125,7 @@ def verify_supabase_token(token: str) -> Tuple[Optional[dict], Optional[str]]:
             }, None
         else:
             return None, "Invalid token"
-            
+
     except Exception as e:
         return None, f"Token verification failed: {str(e)}"
 
@@ -134,10 +133,10 @@ def verify_supabase_token(token: str) -> Tuple[Optional[dict], Optional[str]]:
 def signout_user(token: str) -> bool:
     """
     Sign out a user (invalidate session)
-    
+
     Args:
         token: User's access token
-        
+
     Returns:
         True if successful, False otherwise
     """

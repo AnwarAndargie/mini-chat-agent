@@ -21,7 +21,8 @@ import asyncio
 import json
 import logging
 import time
-from typing import Any, AsyncIterator, Optional, Sequence
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
 import anthropic
 from pydantic import ValidationError
@@ -44,7 +45,7 @@ _FALLBACK_MODELS = {
 # Consecutive unparseable tool-input retries allowed for one model turn.
 _MAX_JSON_RETRIES = 2
 
-_client: Optional[anthropic.AsyncAnthropic] = None
+_client: anthropic.AsyncAnthropic | None = None
 
 
 def get_client() -> anthropic.AsyncAnthropic:
@@ -97,11 +98,7 @@ def echo_content(content: Sequence[Any]) -> list[Any]:
     last_fallback = max((i for i, b in enumerate(content) if b.type == "fallback"), default=-1)
     if last_fallback < 0:
         return list(content)
-    return [
-        b
-        for i, b in enumerate(content)
-        if i >= last_fallback or b.type in ("text", "fallback")
-    ]
+    return [b for i, b in enumerate(content) if i >= last_fallback or b.type in ("text", "fallback")]
 
 
 def _request_params(tools: Sequence[AgentTool]) -> dict[str, Any]:
@@ -120,7 +117,7 @@ def _request_params(tools: Sequence[AgentTool]) -> dict[str, Any]:
     return params
 
 
-async def _run_tool(tool: Optional[AgentTool], block: Any) -> dict[str, Any]:
+async def _run_tool(tool: AgentTool | None, block: Any) -> dict[str, Any]:
     """Run one tool_use block and return its tool_result block."""
     result: dict[str, Any] = {"type": "tool_result", "tool_use_id": block.id}
     if tool is None:
@@ -150,7 +147,7 @@ def _friendly_error(exc: Exception) -> str:
 
 async def stream_claude(
     user_message: str,
-    chat_history: Optional[Sequence[dict[str, str]]] = None,
+    chat_history: Sequence[dict[str, str]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run the Claude tool loop for one user turn, streaming answer tokens and tool activity."""
     tools = get_enabled_tools()
@@ -185,10 +182,7 @@ async def stream_claude(
                         if event.type == "text" and event.text:
                             produced_text = True
                             yield {"type": "token", "content": event.text}
-                        elif (
-                            event.type == "content_block_start"
-                            and event.content_block.type == "tool_use"
-                        ):
+                        elif event.type == "content_block_start" and event.content_block.type == "tool_use":
                             yield {"type": "tool_start", "tool": event.content_block.name}
                     response = await stream.get_final_message()
                 json_retries = 0
@@ -204,8 +198,11 @@ async def stream_claude(
             usage = response.usage
             logger.info(
                 "claude step %d: model=%s stop=%s in=%s out=%s",
-                steps, response.model, response.stop_reason,
-                usage.input_tokens, usage.output_tokens,
+                steps,
+                response.model,
+                response.stop_reason,
+                usage.input_tokens,
+                usage.output_tokens,
             )
 
             # Refusal: whatever streamed is final. Check before reading content.
@@ -232,9 +229,7 @@ async def stream_claude(
                 yield {"type": "token", "content": "\n\n(The response was cut off before a tool call finished.)"}
                 return
 
-            results = await asyncio.gather(
-                *(_run_tool(tools_by_name.get(b.name), b) for b in tool_uses)
-            )
+            results = await asyncio.gather(*(_run_tool(tools_by_name.get(b.name), b) for b in tool_uses))
             messages.append({"role": "assistant", "content": content})
             messages.append({"role": "user", "content": list(results)})
     except Exception as e:  # noqa: BLE001 - every failure ends the turn with a message

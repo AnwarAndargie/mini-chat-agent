@@ -1,10 +1,10 @@
 """Authentication request and response schemas"""
 
-from pydantic import BaseModel, Field, field_validator
-from typing import Optional
-from uuid import UUID
-from datetime import datetime
 import re
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, Field, field_validator
 
 # Basic email format (allows example.com and other reserved domains for testing)
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -40,7 +40,7 @@ class LoginRequest(BaseModel):
 
 class AuthResponse(BaseModel):
     """Authentication response schema"""
-    
+
     access_token: str = Field(..., description="JWT access token")
     token_type: str = Field(default="bearer", description="Token type")
     user_id: UUID = Field(..., description="User UUID")
@@ -50,7 +50,7 @@ class AuthResponse(BaseModel):
 
 class UserInfo(BaseModel):
     """User information schema"""
-    
+
     id: UUID = Field(..., description="User UUID")
     email: str = Field(..., description="User email address")
     created_at: datetime = Field(..., description="Account creation timestamp")
@@ -58,7 +58,7 @@ class UserInfo(BaseModel):
 
 class TokenData(BaseModel):
     """Token payload data schema"""
-    
+
     user_id: UUID = Field(..., description="User UUID")
     email: str = Field(..., description="User email address")
     exp: int = Field(..., description="Token expiration timestamp")

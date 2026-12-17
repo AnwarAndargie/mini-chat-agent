@@ -9,7 +9,7 @@ exposed in error messages.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from app.core import settings
 
@@ -75,8 +75,8 @@ class TavilySearchError(Exception):
 def search_tavily(
     query: str,
     *,
-    max_results: Optional[int] = None,
-    search_depth: Optional[str] = None,
+    max_results: int | None = None,
+    search_depth: str | None = None,
     include_answer: bool = False,
 ) -> dict[str, Any]:
     """
@@ -119,7 +119,7 @@ def search_tavily(
         )
 
     _depth = search_depth if search_depth in ("basic", "advanced", "fast", "ultra-fast") else "basic"
-    proxies: Optional[dict[str, str]] = None
+    proxies: dict[str, str] | None = None
     http_proxy = (settings.tavily_http_proxy or "").strip()
     https_proxy = (settings.tavily_https_proxy or "").strip()
     if http_proxy or https_proxy:
@@ -135,7 +135,14 @@ def search_tavily(
     except Exception as e:
         msg = str(e).strip()
         exc_name = type(e).__name__
-        if exc_name == "ForbiddenError" or "403" in msg or "forbidden" in msg.lower() or "api_key" in msg.lower() or "auth" in msg.lower() or "401" in msg:
+        if (
+            exc_name == "ForbiddenError"
+            or "403" in msg
+            or "forbidden" in msg.lower()
+            or "api_key" in msg.lower()
+            or "auth" in msg.lower()
+            or "401" in msg
+        ):
             logger.warning("Tavily API 403/Forbidden or auth failed: %s", exc_name)
             user_message = "Web search access denied (403). Check TAVILY_API_KEY and Tavily account access."
         elif "timeout" in msg.lower() or "timed out" in msg.lower():

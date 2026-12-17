@@ -6,7 +6,7 @@ from fastapi.openapi.utils import get_openapi
 
 from app.core import settings
 from app.middleware import AuthMiddleware
-from app.routers import health
+from app.routers import auth, chat, health
 
 app = FastAPI(
     title=settings.app_name,
@@ -25,9 +25,7 @@ def custom_openapi():
         description=app.description,
         routes=app.routes,
     )
-    openapi_schema.setdefault("components", {}).setdefault("securitySchemes", {})[
-        "BearerAuth"
-    ] = {
+    openapi_schema.setdefault("components", {}).setdefault("securitySchemes", {})["BearerAuth"] = {
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
@@ -56,8 +54,6 @@ app.add_middleware(
 # Include routers
 app.include_router(health.router, prefix="/health", tags=["health"])
 
-from app.routers import auth, chat
-
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(chat.router, prefix="/chat", tags=["chat"])
 
@@ -65,8 +61,4 @@ app.include_router(chat.router, prefix="/chat", tags=["chat"])
 @app.get("/")
 async def root():
     """Root endpoint"""
-    return {
-        "message": settings.app_name,
-        "version": "1.0.0",
-        "status": "running"
-    }
+    return {"message": settings.app_name, "version": "1.0.0", "status": "running"}

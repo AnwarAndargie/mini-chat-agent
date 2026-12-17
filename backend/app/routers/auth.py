@@ -1,11 +1,13 @@
 """Authentication router"""
 
 import time
-from fastapi import APIRouter, HTTPException, status, Depends
+
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
-from app.schemas.auth import RegisterRequest, LoginRequest, AuthResponse
-from app.utils.supabase_auth import signup_user, signin_user, signout_user, AuthRateLimitError
+
 from app.middleware import get_current_user
+from app.schemas.auth import AuthResponse, LoginRequest, RegisterRequest
+from app.utils.supabase_auth import AuthRateLimitError, signin_user, signout_user, signup_user
 
 router = APIRouter()
 
@@ -72,10 +74,7 @@ async def login(request: LoginRequest):
         ) from e
 
     if error or not auth_data:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=error or "Invalid credentials"
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=error or "Invalid credentials")
 
     user = auth_data["user"]
     return AuthResponse(
@@ -91,39 +90,33 @@ async def login(request: LoginRequest):
 async def logout(user: dict = Depends(get_current_user)):
     """
     Logout user (invalidate session)
-    
+
     Args:
         user: Current authenticated user from middleware
-        
+
     Returns:
         Success message
-        
+
     Raises:
         HTTPException: If user is not authenticated
     """
     token = user.get("token", "")
-    
+
     if token:
         signout_user(token)
-    
-    return {
-        "message": "Successfully logged out",
-        "status": "success"
-    }
+
+    return {"message": "Successfully logged out", "status": "success"}
 
 
 @router.get("/me", response_model=dict)
 async def get_current_user_info(user: dict = Depends(get_current_user)):
     """
     Get current authenticated user information
-    
+
     Args:
         user: Current authenticated user from middleware
-        
+
     Returns:
         User information dictionary
     """
-    return {
-        "user_id": str(user["user_id"]),
-        "email": user["email"]
-    }
+    return {"user_id": str(user["user_id"]), "email": user["email"]}

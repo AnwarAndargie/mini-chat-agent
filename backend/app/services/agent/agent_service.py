@@ -13,7 +13,8 @@ prompt, and stream the same events:
 from __future__ import annotations
 
 import logging
-from typing import Any, AsyncIterator, List, Optional, Sequence
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
 from app.core import settings
 from app.services.agent.anthropic_agent import stream_claude
@@ -79,19 +80,23 @@ def _create_gemini_agent() -> Any:
     tools = [_langchain_tool(t) for t in get_enabled_tools()]
 
     if not tools:
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", PLAIN_CHAT_SYSTEM_PROMPT),
-            MessagesPlaceholder(variable_name="chat_history", optional=True),
-            ("human", "{input}"),
-        ])
+        prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", PLAIN_CHAT_SYSTEM_PROMPT),
+                MessagesPlaceholder(variable_name="chat_history", optional=True),
+                ("human", "{input}"),
+            ]
+        )
         return prompt | llm
 
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", AGENT_SYSTEM_PROMPT),
-        MessagesPlaceholder(variable_name="chat_history", optional=True),
-        ("human", "{input}"),
-        MessagesPlaceholder(variable_name="agent_scratchpad"),
-    ])
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", AGENT_SYSTEM_PROMPT),
+            MessagesPlaceholder(variable_name="chat_history", optional=True),
+            ("human", "{input}"),
+            MessagesPlaceholder(variable_name="agent_scratchpad"),
+        ]
+    )
     agent = create_tool_calling_agent(llm, tools, prompt)
     return AgentExecutor(
         agent=agent,
@@ -114,11 +119,11 @@ def get_gemini_agent() -> Any:
     return _gemini_agent
 
 
-def _messages_to_langchain(history: Sequence[dict[str, str]]) -> List[Any]:
+def _messages_to_langchain(history: Sequence[dict[str, str]]) -> list[Any]:
     """Convert [{"role": "user"|"assistant", "content": "..."}] to LangChain messages."""
     from langchain_core.messages import AIMessage, HumanMessage
 
-    out: List[Any] = []
+    out: list[Any] = []
     for h in history:
         role = (h.get("role") or "").strip().lower()
         content = (h.get("content") or "").strip()
@@ -164,7 +169,7 @@ def _gemini_error_message(exc: Exception) -> str:
 
 async def stream_gemini(
     user_message: str,
-    chat_history: Optional[Sequence[dict[str, str]]] = None,
+    chat_history: Sequence[dict[str, str]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream a Gemini agent turn via LangChain astream_events (v2)."""
     from langchain.agents import AgentExecutor
@@ -205,7 +210,7 @@ async def stream_gemini(
 
 async def stream_agent_async(
     user_message: str,
-    chat_history: Optional[Sequence[dict[str, str]]] = None,
+    chat_history: Sequence[dict[str, str]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream one agent turn on the configured provider."""
     if settings.llm_provider == "anthropic":
@@ -218,14 +223,12 @@ async def stream_agent_async(
 
 async def invoke_agent_async(
     user_message: str,
-    chat_history: Optional[Sequence[dict[str, str]]] = None,
+    chat_history: Sequence[dict[str, str]] | None = None,
 ) -> str:
     """Run one agent turn and return the full answer (the stream, collected)."""
     if not (user_message or "").strip():
         return "Please provide a message."
     parts = [
-        event["content"]
-        async for event in stream_agent_async(user_message, chat_history)
-        if event["type"] == "token"
+        event["content"] async for event in stream_agent_async(user_message, chat_history) if event["type"] == "token"
     ]
     return "".join(parts).strip()

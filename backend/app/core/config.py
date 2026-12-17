@@ -1,7 +1,7 @@
 """Application configuration using Pydantic Settings"""
 
 import os
-from typing import List, Literal
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     )
 
     @property
-    def cors_origins_list(self) -> List[str]:
+    def cors_origins_list(self) -> list[str]:
         """Convert CORS origins string to list"""
         return [origin.strip() for origin in self.cors_origins.split(",")]
 
@@ -91,9 +91,7 @@ class Settings(BaseSettings):
         if self.llm_provider == "anthropic":
             # The SDK also reads these from the process environment.
             return bool(
-                self.anthropic_api_key
-                or os.environ.get("ANTHROPIC_API_KEY")
-                or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+                self.anthropic_api_key or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
             )
         return bool(self.gemini_api_key)
 
