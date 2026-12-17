@@ -1,4 +1,4 @@
-"""Shared tool registry: input validation, formatting, enablement."""
+"""Tool layer: input validation, result formatting, execution, enablement."""
 
 from __future__ import annotations
 
@@ -6,23 +6,25 @@ import pytest
 from pydantic import ValidationError
 
 from app.core import settings
-from app.services.agent import tools
-from app.services.agent.tools import TrendsInput, WebSearchInput
+from app.services.agent import tools as registry
+from app.services.agent.tools import AgentTool, ToolOutput, execute, web_search
+from app.services.agent.tools.news import (
+    NewsByKeywordInput,
+    NewsByTopicInput,
+    TrendingTermsInput,
+    format_articles,
+    format_trends,
+)
+from app.services.agent.tools.web_search import WebSearchInput, format_search_result
+from tests.mcp_fakes import connection_to, fake_news_server
 
 
 @pytest.mark.parametrize(
     ("raw", "code"),
-    [
-        ("US", "US"),
-        ("gb", "GB"),
-        (" in ", "IN"),
-        ("UK", "GB"),
-        ("United Kingdom", "GB"),
-        ("usa", "US"),
-    ],
+    [("US", "US"), ("gb", "GB"), (" in ", "IN"), ("UK", "GB"), ("United Kingdom", "GB"), ("usa", "US")],
 )
 def test_trends_geo_is_normalized(raw: str, code: str):
-    assert TrendsInput(geo=raw).geo == code
+    assert TrendingTermsInput(geo=raw).geo == code
 
 
 @pytest.mark.parametrize("raw", ["Narnia", "U5", "trends in UK", "U"])
@@ -30,11 +32,21 @@ def test_trends_geo_rejects_non_codes(raw: str):
     # Free text used to be parsed by taking the first two-letter word, so
     # "what's trending in UK" became IN (India). Inputs are now codes only.
     with pytest.raises(ValidationError):
-        TrendsInput(geo=raw)
+        TrendingTermsInput(geo=raw)
 
 
-def test_trends_geo_defaults_to_us():
-    assert TrendsInput().geo == "US"
+def test_news_inputs_are_bounded():
+    assert NewsByKeywordInput(keyword="ai").max_results == 5
+    with pytest.raises(ValidationError):
+        NewsByKeywordInput(keyword="ai", max_results=50)
+    with pytest.raises(ValidationError):
+        NewsByKeywordInput(keyword="ai", period_days=90)
+
+
+def test_news_topic_is_case_insensitive_and_closed():
+    assert NewsByTopicInput(topic="technology").topic == "TECHNOLOGY"
+    with pytest.raises(ValidationError):
+        NewsByTopicInput(topic="gossip")
 
 
 def test_web_search_query_is_stripped_and_required():
@@ -43,27 +55,32 @@ def test_web_search_query_is_stripped_and_required():
         WebSearchInput(query="   ")
 
 
-def test_format_search_result_with_answer_and_sources():
-    out = tools.format_search_result(
+def test_format_search_result_numbers_results_and_collects_sources():
+    out = format_search_result(
         {
             "answer": "42",
-            "results": [{"title": "Guide", "url": "https://x.test", "content": "deep thought"}],
+            "results": [
+                {"title": "Guide", "url": "https://www.x.test/a", "content": "deep thought"},
+                {"title": "Dup", "url": "https://www.x.test/a", "content": "again"},
+            ],
         }
     )
-    assert out.startswith("Answer: 42")
-    assert "Guide (https://x.test): deep thought" in out
+    assert out.content.startswith("Answer: 42")
+    assert "[1] Guide (https://www.x.test/a): deep thought" in out.content
+    assert [s.to_dict() for s in out.sources] == [
+        {"title": "Guide", "url": "https://www.x.test/a", "publisher": "x.test"}
+    ]
 
 
 def test_format_search_result_error_and_empty():
-    assert tools.format_search_result({"error": "quota"}) == "Search error: quota"
-    assert tools.format_search_result({"results": []}) == "No search results found."
+    assert format_search_result({"error": "quota"}) == ToolOutput.error("Search error: quota")
+    assert format_search_result({"results": []}).content == "No search results found."
 
 
-def test_format_trends_result():
-    out = tools.format_trends_result({"trends": [{"keyword": "cup final", "volume": "500K+"}, "plain"]})
-    assert out == "- cup final (volume: 500K+)\n- plain"
-    assert tools.format_trends_result({"trends": []}) == "No trending terms returned."
-    assert tools.format_trends_result({"error": "down"}) == "Trends error: down"
+def test_format_articles_and_trends_handle_empty_and_malformed_data():
+    assert format_articles([]).content == "No articles found."
+    assert format_articles({"unexpected": True}).content == "No articles found."
+    assert format_trends(["not a dict"]).content == "No trending terms returned."
 
 
 async def test_web_search_calls_tavily_with_validated_query(monkeypatch: pytest.MonkeyPatch):
@@ -72,30 +89,42 @@ async def test_web_search_calls_tavily_with_validated_query(monkeypatch: pytest.
     def fake_search(query, **kwargs):
         seen["query"] = query
         seen.update(kwargs)
-        return {"results": [{"title": "T", "url": "u", "content": "c"}]}
+        return {"results": [{"title": "T", "url": "https://u.test", "content": "c"}]}
 
-    monkeypatch.setattr(tools, "search_tavily", fake_search)
-    out = await tools.WEB_SEARCH.call({"query": " latest AI news "})
+    monkeypatch.setattr(web_search, "search_tavily", fake_search)
+    out = await web_search.WEB_SEARCH.call({"query": " latest AI news "})
 
     assert seen["query"] == "latest AI news"
     assert seen["include_answer"] is True
-    assert "T (u): c" in out
+    assert out.sources[0].url == "https://u.test"
 
 
-async def test_trends_tool_reports_unavailable_service(monkeypatch: pytest.MonkeyPatch):
-    async def boom(**kwargs):
-        raise ConnectionError("mcp down")
+async def test_execute_turns_every_failure_into_an_observation():
+    async def ok(args: WebSearchInput) -> ToolOutput:
+        return ToolOutput(f"searched {args.query}")
 
-    monkeypatch.setattr(tools, "get_google_trends_async", boom)
-    out = await tools.TRENDS.call({"geo": "UK"})
-    assert out.startswith("Trends error: The trends service is temporarily unavailable")
+    async def broken(args: WebSearchInput) -> ToolOutput:
+        raise RuntimeError("boom")
+
+    good = AgentTool("search", "Search.", WebSearchInput, ok)
+    bad = AgentTool("search", "Search.", WebSearchInput, broken)
+
+    assert await execute(good, "search", {"query": "x"}) == ToolOutput("searched x")
+    assert await execute(None, "nope", {}) == ToolOutput.error("Unknown tool: nope")
+    invalid = await execute(good, "search", {"query": ""})
+    assert invalid.is_error and invalid.content.startswith("Invalid input: query")
+    assert await execute(good, "search", "not json") == ToolOutput.error(
+        "Invalid input: expected a JSON object of arguments"
+    )
+    assert await execute(bad, "search", {"query": "x"}) == ToolOutput.error("search failed: RuntimeError")
 
 
-def test_tools_are_enabled_only_when_configured(monkeypatch: pytest.MonkeyPatch):
+async def test_tools_are_enabled_only_when_configured(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "tavily_api_key", "")
-    monkeypatch.setattr(settings, "mcp_url", "")
-    assert tools.get_enabled_tools() == []
+    monkeypatch.setattr(registry, "get_mcp_connection", lambda: None)
+    assert await registry.get_enabled_tools() == []
 
     monkeypatch.setattr(settings, "tavily_api_key", "key")
-    monkeypatch.setattr(settings, "mcp_url", "http://mcp:8080")
-    assert [t.name for t in tools.get_enabled_tools()] == ["tavily_web_search", "google_trends"]
+    monkeypatch.setattr(registry, "get_mcp_connection", lambda: connection_to(fake_news_server([])))
+    names = [t.name for t in await registry.get_enabled_tools()]
+    assert names == ["tavily_web_search", "get_trending_terms", "get_news_by_keyword", "get_top_news"]

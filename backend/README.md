@@ -1,6 +1,6 @@
 # Backend
 
-FastAPI API and a tool-using chat agent that runs on Claude (Anthropic SDK) or Gemini (LangChain), with Tavily web search and the Google News & Trends MCP server as tools.
+FastAPI API and a tool-using chat agent that runs on Claude (Anthropic SDK) or Gemini (LangGraph), with Tavily web search and the Google News & Trends MCP server (all five of its tools, over the official MCP client) as tools.
 
 ## Run
 

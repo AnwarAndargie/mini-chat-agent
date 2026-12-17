@@ -12,6 +12,16 @@ from app.services import chat_service
 from app.services.db.messages import Message
 
 USER_ID = uuid4()
+TOOL_END = {
+    "type": "tool_end",
+    "id": "c1",
+    "tool": "get_trending_terms",
+    "input": {"geo": "GB"},
+    "is_error": False,
+    "sources": [{"title": "Final", "url": "https://bbc.test/1"}],
+    "duration_ms": 12,
+}
+STORED_CALL = {k: v for k, v in TOOL_END.items() if k != "type"}
 _ids = itertools.count(1)
 
 
@@ -42,12 +52,13 @@ class FakeMessage:
     def __init__(self, client: Store) -> None:
         self.store = client
 
-    def create(self, conversation_id, user_id, role, content, metadata=None):
+    def create(self, conversation_id, user_id, role, content, tool_calls=None, metadata=None):
         msg = {
             "id": f"m{next(_ids)}",
             "conversation_id": str(conversation_id),
             "role": role,
             "content": content,
+            "tool_calls": tool_calls,
             "metadata": metadata,
             "timestamp": "2026-01-01T00:00:00Z",
         }
@@ -75,13 +86,14 @@ def agent_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
     async def fake_stream(user_message, chat_history=None):
         calls.append({"input": user_message, "history": list(chat_history or [])})
-        yield {"type": "tool_start", "tool": "google_trends"}
+        yield {"type": "tool_start", "id": "c1", "tool": "get_trending_terms"}
+        yield TOOL_END
         yield {"type": "token", "content": "Hello"}
         yield {"type": "token", "content": " there"}
 
     async def fake_invoke(user_message, chat_history=None):
         calls.append({"input": user_message, "history": list(chat_history or [])})
-        return "Hello there"
+        return "Hello there", [TOOL_END]
 
     monkeypatch.setattr(chat_service, "stream_agent_async", fake_stream)
     monkeypatch.setattr(chat_service, "invoke_agent_async", fake_invoke)
@@ -112,10 +124,11 @@ async def test_stream_passes_prior_turns_without_the_current_message(store, agen
             ],
         }
     ]
-    assert [e["type"] for e in events] == ["tool_start", "chunk", "chunk", "done"]
+    assert [e["type"] for e in events] == ["tool_start", "tool_end", "chunk", "chunk", "done"]
     done = events[-1]
     assert done["message"]["content"] == "Hello there"
-    assert done["message"]["metadata"] == {"tools_used": ["google_trends"]}
+    assert done["message"]["tool_calls"] == [STORED_CALL]
+    assert done["message"]["metadata"] == {"tools_used": ["get_trending_terms"]}
     assert [m["role"] for m in store.messages] == ["user", "assistant", "user", "assistant"]
 
 
@@ -125,6 +138,7 @@ async def test_new_conversation_gets_title_and_empty_history(store, agent_calls)
     assert agent_calls[0]["history"] == []
     assert result["conversation_created"] is True
     assert result["message"]["content"] == "Hello there"
+    assert result["message"]["tool_calls"] == [STORED_CALL]
     assert store.conversations[str(result["conversation_id"])]["title"] == "What is trending?"
 
 

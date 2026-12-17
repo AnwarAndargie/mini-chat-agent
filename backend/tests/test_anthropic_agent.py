@@ -9,7 +9,9 @@ from anthropic.types.beta import BetaMessage
 
 from app.core import settings
 from app.services.agent import anthropic_agent
-from app.services.agent.tools import AgentTool, TrendsInput, WebSearchInput
+from app.services.agent.tools import AgentTool, Source, ToolOutput
+from app.services.agent.tools.news import TrendingTermsInput
+from app.services.agent.tools.web_search import WebSearchInput
 from tests.fakes import FakeAnthropicAPI, message_stream
 
 FALLBACK_BLOCK = {
@@ -33,18 +35,22 @@ def trends_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Replace the enabled tools with a recording trends tool (no network)."""
     calls: list[str] = []
 
-    async def fake_trends(args: TrendsInput) -> str:
+    async def fake_trends(args: TrendingTermsInput) -> ToolOutput:
         calls.append(args.geo)
-        return "- Cup final (volume: 500K+)"
+        return ToolOutput("1. Cup final (500K+ searches)", (Source("Final report", "https://bbc.test/1", "BBC"),))
 
-    async def fake_search(args: WebSearchInput) -> str:
-        return "- result"
+    async def fake_search(args: WebSearchInput) -> ToolOutput:
+        return ToolOutput("[1] result")
 
     tools = [
         AgentTool("tavily_web_search", "Search the web.", WebSearchInput, fake_search),
-        AgentTool("google_trends", "Trending searches.", TrendsInput, fake_trends),
+        AgentTool("get_trending_terms", "Trending searches.", TrendingTermsInput, fake_trends),
     ]
-    monkeypatch.setattr(anthropic_agent, "get_enabled_tools", lambda: tools)
+
+    async def enabled_tools() -> list[AgentTool]:
+        return tools
+
+    monkeypatch.setattr(anthropic_agent, "get_enabled_tools", enabled_tools)
     return calls
 
 
@@ -61,7 +67,7 @@ async def test_streams_plain_answer_and_sends_expected_request(claude_api: FakeA
     assert body["fallbacks"] == "default"
     assert "server-side-fallback-2026-07-01" in claude_api.headers[0]["anthropic-beta"]
     assert body["messages"] == [{"role": "user", "content": "Capital of France?"}]
-    assert {t["name"] for t in body["tools"]} == {"tavily_web_search", "google_trends"}
+    assert {t["name"] for t in body["tools"]} == {"tavily_web_search", "get_trending_terms"}
     assert all(t["eager_input_streaming"] is True for t in body["tools"])
     # Sampling parameters are rejected by current models; never send them.
     assert not {"temperature", "top_p", "top_k"} & body.keys()
@@ -72,7 +78,7 @@ async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnt
         message_stream(
             [
                 {"type": "thinking", "thinking": "", "signature": "sig-abc"},
-                {"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "UK"}},
+                {"type": "tool_use", "id": "toolu_1", "name": "get_trending_terms", "input": {"geo": "UK"}},
             ],
             stop_reason="tool_use",
         )
@@ -81,7 +87,12 @@ async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnt
 
     events = await collect(anthropic_agent.stream_claude("What's trending in the UK?", []))
 
-    assert {"type": "tool_start", "tool": "google_trends"} in events
+    assert {"type": "tool_start", "id": "toolu_1", "tool": "get_trending_terms"} in events
+    [end] = [e for e in events if e["type"] == "tool_end"]
+    assert end["input"] == {"geo": "UK"}
+    assert end["is_error"] is False
+    assert end["sources"] == [{"title": "Final report", "url": "https://bbc.test/1", "publisher": "BBC"}]
+    assert end["duration_ms"] >= 0
     assert text_of(events) == "The cup final is trending."
     assert trends_calls == ["GB"]  # "UK" normalized to the ISO code
 
@@ -93,7 +104,7 @@ async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnt
     assert second[1]["content"][0]["signature"] == "sig-abc"
     assert second[2] == {
         "role": "user",
-        "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "- Cup final (volume: 500K+)"}],
+        "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "1. Cup final (500K+ searches)"}],
     }
     # System prompt and tools are identical across the turn's requests.
     first = claude_api.requests[0]
@@ -101,10 +112,30 @@ async def test_tool_loop_runs_tool_and_echoes_turn_unchanged(claude_api: FakeAnt
     assert first["tools"] == claude_api.requests[1]["tools"]
 
 
+async def test_tool_calls_in_one_step_run_concurrently_and_report_in_order(claude_api, trends_calls):
+    claude_api.stream(
+        message_stream(
+            [
+                {"type": "tool_use", "id": "toolu_a", "name": "get_trending_terms", "input": {"geo": "US"}},
+                {"type": "tool_use", "id": "toolu_b", "name": "get_trending_terms", "input": {"geo": "DE"}},
+            ],
+            stop_reason="tool_use",
+        )
+    )
+    claude_api.stream(message_stream([{"type": "text", "text": "Compared."}]))
+
+    events = await collect(anthropic_agent.stream_claude("US vs Germany trends", []))
+
+    assert sorted(trends_calls) == ["DE", "US"]
+    assert [e["id"] for e in events if e["type"] == "tool_end"] == ["toolu_a", "toolu_b"]
+    results = claude_api.requests[1]["messages"][2]["content"]
+    assert [r["tool_use_id"] for r in results] == ["toolu_a", "toolu_b"]
+
+
 async def test_invalid_tool_input_returns_error_result(claude_api: FakeAnthropicAPI, trends_calls):
     claude_api.stream(
         message_stream(
-            [{"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "Narnia"}}],
+            [{"type": "tool_use", "id": "toolu_1", "name": "get_trending_terms", "input": {"geo": "Narnia"}}],
             stop_reason="tool_use",
         )
     )
@@ -127,7 +158,7 @@ async def test_mid_turn_fallback_echoes_only_what_the_api_accepts(claude_api: Fa
                 {"type": "text", "text": "Let me check."},
                 FALLBACK_BLOCK,
                 {"type": "thinking", "thinking": "", "signature": "fallback-model"},
-                {"type": "tool_use", "id": "toolu_9", "name": "google_trends", "input": {"geo": "DE"}},
+                {"type": "tool_use", "id": "toolu_9", "name": "get_trending_terms", "input": {"geo": "DE"}},
             ],
             stop_reason="tool_use",
             model="claude-opus-4-8",
@@ -156,7 +187,7 @@ async def test_refusal_before_output_gives_message(claude_api: FakeAnthropicAPI,
 async def test_tool_input_cut_off_is_never_run(claude_api: FakeAnthropicAPI, trends_calls):
     claude_api.stream(
         message_stream(
-            [{"type": "tool_use", "id": "toolu_1", "name": "google_trends", "input": {"geo": "US"}}],
+            [{"type": "tool_use", "id": "toolu_1", "name": "get_trending_terms", "input": {"geo": "US"}}],
             stop_reason="max_tokens",
         )
     )
@@ -180,7 +211,7 @@ async def test_stops_at_max_iterations(claude_api: FakeAnthropicAPI, trends_call
     for i in range(2):
         claude_api.stream(
             message_stream(
-                [{"type": "tool_use", "id": f"toolu_{i}", "name": "google_trends", "input": {"geo": "US"}}],
+                [{"type": "tool_use", "id": f"toolu_{i}", "name": "get_trending_terms", "input": {"geo": "US"}}],
                 stop_reason="tool_use",
             )
         )

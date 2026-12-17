@@ -1,10 +1,9 @@
 """
 Claude agent: a streamed tool-calling loop on the official Anthropic Python SDK.
 
-Yields the same events as the Gemini agent, so the chat service and the UI don't
-care which provider is running:
-    {"type": "token", "content": "..."}       answer text, as it streams
-    {"type": "tool_start", "tool": "<name>"}  the model started calling a tool
+Yields the same events as the Gemini agent (app.services.agent.events), so the
+chat service and the UI don't care which provider is running. Tool calls in one
+model step run concurrently.
 
 Notes on the request shape (current Claude models):
 - The message list is only ever appended to within a turn (assistant content is
@@ -25,11 +24,11 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import anthropic
-from pydantic import ValidationError
 
 from app.core import settings
+from app.services.agent import events
 from app.services.agent.prompts import AGENT_SYSTEM_PROMPT, PLAIN_CHAT_SYSTEM_PROMPT
-from app.services.agent.tools import AgentTool, describe_validation_error, get_enabled_tools
+from app.services.agent.tools import AgentTool, ToolOutput, execute, get_enabled_tools
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +62,7 @@ def tool_definitions(tools: Sequence[AgentTool]) -> list[dict[str, Any]]:
         {
             "name": t.name,
             "description": t.description,
-            "input_schema": t.args_model.model_json_schema(),
+            "input_schema": t.input_schema,
             # Stream tool input as it is generated. The server then skips input
             # validation, so every input is validated with the Pydantic model.
             "eager_input_streaming": True,
@@ -117,20 +116,21 @@ def _request_params(tools: Sequence[AgentTool]) -> dict[str, Any]:
     return params
 
 
-async def _run_tool(tool: AgentTool | None, block: Any) -> dict[str, Any]:
-    """Run one tool_use block and return its tool_result block."""
-    result: dict[str, Any] = {"type": "tool_result", "tool_use_id": block.id}
-    if tool is None:
-        return {**result, "is_error": True, "content": f"Unknown tool: {block.name}"}
-    if not isinstance(block.input, dict):
-        return {**result, "is_error": True, "content": json.dumps({"INVALID_JSON": str(block.input)})}
-    try:
-        return {**result, "content": await tool.call(block.input)}
-    except ValidationError as e:
-        return {**result, "is_error": True, "content": describe_validation_error(e)}
-    except Exception as e:  # the tool itself failed; let the model recover
-        logger.warning("Tool %s failed: %s", block.name, str(e)[:200])
-        return {**result, "is_error": True, "content": f"{block.name} failed: {type(e).__name__}"}
+async def _run_tool(tool: AgentTool | None, block: Any) -> tuple[ToolOutput, int]:
+    """Run one tool_use block; return its output and duration in milliseconds."""
+    started = time.monotonic()
+    if isinstance(block.input, dict):
+        output = await execute(tool, block.name, block.input)
+    else:
+        output = ToolOutput.error(json.dumps({"INVALID_JSON": str(block.input)}))
+    return output, int((time.monotonic() - started) * 1000)
+
+
+def _tool_result_block(block: Any, output: ToolOutput) -> dict[str, Any]:
+    result: dict[str, Any] = {"type": "tool_result", "tool_use_id": block.id, "content": output.content}
+    if output.is_error:
+        result["is_error"] = True
+    return result
 
 
 def _friendly_error(exc: Exception) -> str:
@@ -150,7 +150,7 @@ async def stream_claude(
     chat_history: Sequence[dict[str, str]] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run the Claude tool loop for one user turn, streaming answer tokens and tool activity."""
-    tools = get_enabled_tools()
+    tools = await get_enabled_tools()
     tools_by_name = {t.name: t for t in tools}
     params = _request_params(tools)
     messages = history_to_messages(chat_history or [])
@@ -168,10 +168,7 @@ async def stream_claude(
             if remaining <= 0:
                 raise TimeoutError("agent turn exceeded its time limit")
             if steps >= settings.agent_max_iterations:
-                yield {
-                    "type": "token",
-                    "content": "\n\n(Stopped after the maximum number of tool steps.)",
-                }
+                yield events.token("\n\n(Stopped after the maximum number of tool steps.)")
                 return
 
             try:
@@ -181,9 +178,9 @@ async def stream_claude(
                     async for event in stream:
                         if event.type == "text" and event.text:
                             produced_text = True
-                            yield {"type": "token", "content": event.text}
+                            yield events.token(event.text)
                         elif event.type == "content_block_start" and event.content_block.type == "tool_use":
-                            yield {"type": "tool_start", "tool": event.content_block.name}
+                            yield events.tool_start(event.content_block.id, event.content_block.name)
                     response = await stream.get_final_message()
                 json_retries = 0
             except ValueError:
@@ -208,10 +205,7 @@ async def stream_claude(
             # Refusal: whatever streamed is final. Check before reading content.
             if response.stop_reason == "refusal":
                 if not produced_text:
-                    yield {
-                        "type": "token",
-                        "content": "I can't help with that request. Try rephrasing it, or ask something else.",
-                    }
+                    yield events.token("I can't help with that request. Try rephrasing it, or ask something else.")
                 return
 
             content = echo_content(response.content)
@@ -226,13 +220,20 @@ async def stream_claude(
 
             if response.stop_reason == "max_tokens":
                 # A truncated tool input parses as a valid partial object; never run it.
-                yield {"type": "token", "content": "\n\n(The response was cut off before a tool call finished.)"}
+                yield events.token("\n\n(The response was cut off before a tool call finished.)")
                 return
 
-            results = await asyncio.gather(*(_run_tool(tools_by_name.get(b.name), b) for b in tool_uses))
+            runs = await asyncio.gather(*(_run_tool(tools_by_name.get(b.name), b) for b in tool_uses))
+            for block, (output, duration_ms) in zip(tool_uses, runs, strict=True):
+                yield events.tool_end(block.id, block.name, block.input, output, duration_ms)
             messages.append({"role": "assistant", "content": content})
-            messages.append({"role": "user", "content": list(results)})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": [_tool_result_block(b, out) for b, (out, _) in zip(tool_uses, runs, strict=True)],
+                }
+            )
     except Exception as e:  # noqa: BLE001 - every failure ends the turn with a message
         logger.exception("Claude agent failed: %s", e)
         prefix = "\n\n" if produced_text else ""
-        yield {"type": "token", "content": prefix + _friendly_error(e)}
+        yield events.token(prefix + _friendly_error(e))

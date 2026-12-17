@@ -6,15 +6,18 @@ pydantic-settings==2.16.4
 httpx==0.28.1
 
 # LLM providers
-# Gemini runs through LangChain (0.3.x provides AgentExecutor + create_tool_calling_agent)
-langchain==0.3.30
-langchain-core==0.3.86
-langchain-google-genai==2.1.12
+# Gemini runs as a LangGraph state graph on LangChain's Gemini chat model
+langchain-core==1.9.5
+langchain-google-genai==4.6.0
+langgraph==1.3.4
 # Claude runs on the official Anthropic SDK
 anthropic==2.22.0
 
 # Tools
 tavily-python==0.8.5
+# Official MCP client for the Google News / Trends server
+mcp==2.3.0
+httpx2==2.18.1
 
 # Auth + database
 supabase==2.34.3

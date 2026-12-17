@@ -20,7 +20,7 @@ class Message:
         user_id: UUID,
         role: str,
         content: str,
-        tool_calls: dict[str, Any] | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> dict:
         """
@@ -31,7 +31,7 @@ class Message:
             user_id: UUID of the user
             role: Message role ('user', 'assistant', 'system')
             content: Message content
-            tool_calls: Optional tool call information
+            tool_calls: Optional finished tool calls (tool, input, sources, ...)
             metadata: Optional metadata dictionary
 
         Returns:
@@ -139,7 +139,7 @@ class Message:
         message_id: UUID,
         user_id: UUID,
         content: str | None = None,
-        tool_calls: dict[str, Any] | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> dict | None:
         """

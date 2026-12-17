@@ -75,6 +75,16 @@ def _parse_uuid(value: Any) -> UUID | None:
         return None
 
 
+def _tool_call_record(event: dict[str, Any]) -> dict[str, Any]:
+    """A finished tool call as stored in messages.tool_calls (the tool_end event without its type)."""
+    return {k: v for k, v in event.items() if k != "type"}
+
+
+def _assistant_metadata(tool_calls: list[dict[str, Any]]) -> dict[str, Any] | None:
+    tools_used = list(dict.fromkeys(call["tool"] for call in tool_calls))
+    return {"tools_used": tools_used} if tools_used else None
+
+
 def _load_agent_history(
     msg_repo: Message,
     conv_id: UUID,
@@ -155,15 +165,16 @@ async def send_message(
     if not user_msg:
         raise ValueError("Failed to save user message")
 
-    # Run agent (async)
-    assistant_content = await invoke_agent_async(content, history)
+    assistant_content, tool_events = await invoke_agent_async(content, history)
+    tool_calls = [_tool_call_record(e) for e in tool_events]
 
-    # Persist assistant message
     assistant_msg = msg_repo.create(
         conversation_id=conv_id,
         user_id=user_id,
         role="assistant",
-        content=assistant_content,
+        content=assistant_content or "(No response)",
+        tool_calls=tool_calls or None,
+        metadata=_assistant_metadata(tool_calls),
     )
     if not assistant_msg:
         logger.error("Failed to save assistant message for conversation %s", conv_id)
@@ -229,7 +240,7 @@ async def send_message_stream(
         raise ValueError("Failed to save user message")
 
     full_content_parts: list[str] = []
-    tools_used: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
     try:
         async for event in stream_agent_async(content, history):
             if event["type"] == "token":
@@ -238,37 +249,27 @@ async def send_message_stream(
                     full_content_parts.append(text)
                     yield {"type": "chunk", "content": text}
             elif event["type"] == "tool_start":
-                tool_name = event.get("tool") or ""
-                if tool_name and tool_name not in tools_used:
-                    tools_used.append(tool_name)
-                yield {"type": "tool_start", "tool": event["tool"]}
+                yield event
+            elif event["type"] == "tool_end":
+                tool_calls.append(_tool_call_record(event))
+                yield event
     except Exception as e:
         logger.exception("Stream failed: %s", e)
         full_content_parts = ["Something went wrong while answering. Please try again."]
         yield {"type": "chunk", "content": full_content_parts[-1]}
 
     assistant_content = "".join(full_content_parts).strip()
-    metadata: dict[str, Any] = {}
-    if tools_used:
-        metadata["tools_used"] = tools_used
     assistant_msg = msg_repo.create(
         conversation_id=conv_id,
         user_id=user_id,
         role="assistant",
         content=assistant_content or "(No response)",
-        metadata=metadata if metadata else None,
+        tool_calls=tool_calls or None,
+        metadata=_assistant_metadata(tool_calls),
     )
     if conversation_created:
         title = content[:200] + ("..." if len(content) > 200 else "")
         conv_repo.update(conv_id, user_id, title=title)
-
-    # Include tools_used in message for frontend (and ensure it's on the returned object)
-    if assistant_msg and tools_used:
-        assistant_msg = dict(assistant_msg)
-        if assistant_msg.get("metadata") is None:
-            assistant_msg["metadata"] = {}
-        assistant_msg["metadata"] = dict(assistant_msg["metadata"])
-        assistant_msg["metadata"]["tools_used"] = tools_used
 
     yield {
         "type": "done",

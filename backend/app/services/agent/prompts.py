@@ -5,7 +5,9 @@ AGENT_SYSTEM_PROMPT = (
     "request needs information you don't have: current events, live web results, or what "
     "is trending right now. Answer general-knowledge questions directly. "
     "When you use a tool, base your answer on its result and summarize it clearly and "
-    "concisely; mention the sources you relied on. "
+    "concisely. Cite the sources you relied on as inline markdown links, using the titles "
+    "and URLs the tool returned, for example [Reuters](https://www.reuters.com/...). Never "
+    "invent a URL. "
     "If a tool returns an error or is unavailable, say so briefly and answer from your own "
     "knowledge where you can."
 )

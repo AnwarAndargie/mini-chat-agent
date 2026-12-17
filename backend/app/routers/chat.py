@@ -29,6 +29,7 @@ def _message_to_response(msg: dict) -> MessageResponse:
     tools_used = metadata.get("tools_used") if isinstance(metadata, dict) else None
     if tools_used is not None and not isinstance(tools_used, list):
         tools_used = None
+    tool_calls = msg.get("tool_calls")
     return MessageResponse(
         id=msg["id"],
         conversation_id=msg["conversation_id"],
@@ -36,6 +37,7 @@ def _message_to_response(msg: dict) -> MessageResponse:
         content=msg["content"],
         timestamp=msg["timestamp"],
         tools_used=tools_used,
+        tool_calls=tool_calls if isinstance(tool_calls, list) else None,
     )
 
 
@@ -103,8 +105,10 @@ async def send_message_stream(
     user: dict = Depends(get_current_user),
 ):
     """
-    Stream the assistant reply in real time (SSE). Use this for GPT-style typing effect.
-    Events: `{ type: "chunk", content: "..." }` then `{ type: "done", conversation_id, message_id, message }`.
+    Stream the assistant reply as Server-Sent Events.
+
+    Events: `chunk` (answer text), `tool_start` / `tool_end` (tool activity, with sources),
+    then `done` (the saved message) or `error`. See app.schemas.chat for the shapes.
     """
     user_id = user["user_id"]
     access_token = user.get("token") or ""

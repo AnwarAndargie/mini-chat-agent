@@ -7,7 +7,7 @@
 [![CI](https://github.com/AnwarAndargie/mini-chat-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/AnwarAndargie/mini-chat-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
-![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
 ![Claude](https://img.shields.io/badge/Claude-D97757?style=flat-square&logo=anthropic&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Gemini-8E75B2?style=flat-square&logo=googlegemini&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-000000?style=flat-square&logo=anthropic&logoColor=white)
@@ -25,22 +25,23 @@ Ask a question and the agent decides whether it needs a tool. It might search th
 
 ```
 You:    What's trending in the UK right now, and why is the top one in the news?
-Agent:  ⚙ google_trends("GB")  ⚙ tavily_web_search("…")
-        Here's what's trending in the UK today… (streams in)
+Agent:  ⚙ get_trending_terms(geo="GB")  ⚙ get_news_by_keyword("…")
+        Here's what's trending in the UK today… [BBC](https://…) (streams in, with sources)
 ```
 
 ## Highlights
 
-- **Two LLM providers, one switch:** set `LLM_PROVIDER=anthropic` to run the agent on Claude through the official Anthropic SDK, or `gemini` to run it on Gemini through LangChain. Both stream the same SSE events, share one typed tool registry and honor the same iteration limit and timeout.
+- **Two LLM providers, one switch:** set `LLM_PROVIDER=anthropic` to run the agent on Claude through the official Anthropic SDK, or `gemini` to run it on Gemini as a LangGraph state graph. Both stream the same SSE events, share one typed tool layer and honor the same iteration limit and timeout.
 - **Claude agent loop:** a hand-written tool-use loop on the Anthropic SDK with streamed tool input, schema validation before any tool runs, server-side refusal fallback, typed error handling and token usage logging.
-- **Typed tools:** each tool is a Pydantic input model plus an async function. Bad input (for example an unknown country code) goes back to the model as a clear error it can correct, instead of a crash or a silent wrong answer.
-- **Self-hosted MCP server:** `google-news-trends-mcp` is [Jesse Manek's](https://github.com/jmanek/google-news-trends-mcp) open-source FastMCP server (MIT), vendored here and run as its own container. It has five tools (news by keyword, location or topic, top news, trending terms) and Playwright-based article extraction. This repo adds JWT verification in front of it (JWKS or public key, issuer, audience, scope), which is enforced when `MCP_JWT_ISSUER` is set.
-- **Streaming over SSE:** `POST /chat/message/stream` emits `chunk`, `tool_start` and `done` events. The UI shows which tool is running while the answer streams in.
+- **Gemini on LangGraph:** an explicit model → tools state graph; tool progress is streamed out of the graph with a custom stream writer, and tools in one step run concurrently.
+- **Typed tools with citable sources:** each tool is a Pydantic input model plus an async function that returns text for the model and structured sources (title, URL, publisher, date) for the UI. Bad input (for example an unknown country code) goes back to the model as a clear error it can correct, instead of a crash or a silent wrong answer.
+- **Real MCP client:** the backend uses the official MCP Python SDK over streamable HTTP, discovers the server's tools at runtime (cached, with a short negative cache when the server is down) and offers all five news and trends tools to the model.
+- **Self-hosted MCP server:** `google-news-trends-mcp` is [Jesse Manek's](https://github.com/jmanek/google-news-trends-mcp) open-source FastMCP server (MIT), vendored here and run as its own container. It has five tools (news by keyword, location or topic, top news, trending terms) and Playwright-based article extraction. This repo locks its dependencies, downloads articles concurrently and adds unit tests. This repo adds JWT verification in front of it (JWKS or public key, issuer, audience, scope), which is enforced when `MCP_JWT_ISSUER` is set.
+- **Streaming over SSE:** `POST /chat/message/stream` emits `chunk`, `tool_start`, `tool_end` (input, duration, sources, error flag) and `done` events. Tool calls are stored with the assistant message, so sources survive a reload.
 - **Graceful degradation:**
   - A tool is registered only when its backend is configured.
   - If the MCP server is down, the agent says so and carries on.
   - With no tools at all, it falls back to a plain chat chain.
-- **Model guard:** Gemini 3 models need `thought_signature` on tool calls, which LangChain doesn't support yet. When a Gemini 3 model is configured, the agent automatically uses `gemini-2.5-flash` instead.
 - **Auth and data isolation:** Supabase Auth issues JWTs, FastAPI middleware checks them, and Postgres RLS policies mean users only ever see their own conversations.
 - **Production-ready containers:** non-root images, a static nginx build of the UI, liveness probes, and a separate dev override with hot reload.
 - **Tested and checked in CI:** a pytest suite drives the real Anthropic SDK against a mocked HTTP transport (no network, no API key). GitHub Actions runs ruff, pytest, ESLint, the TypeScript build and the Docker builds on every push.
@@ -54,10 +55,10 @@ flowchart LR
     subgraph Backend [FastAPI backend]
         API[Routers<br/>auth · chat · health] --> MW[JWT middleware]
         API --> SVC[Chat service]
-        SVC --> AG[Agent<br/>Claude: Anthropic SDK loop<br/>Gemini: LangChain]
+        SVC --> AG[Agent<br/>Claude: Anthropic SDK loop<br/>Gemini: LangGraph]
         AG --> LLM[Claude or Gemini]
         AG --> TV[Tavily tool]
-        AG --> MC[MCP client tool]
+        AG --> MC[MCP client<br/>5 news & trends tools]
     end
 
     MC -- "streamable HTTP + Bearer JWT" --> MCP
@@ -75,15 +76,15 @@ flowchart LR
 **A single request:**
 1. The UI posts the message.
 2. The chat service creates or loads the conversation, reads the recent history, and saves the user turn.
-3. The agent runs with that history and the new message. Tool calls are streamed as `tool_start` events, and answer tokens as `chunk` events.
-4. The final assistant message is saved and returned in the `done` event.
+3. The agent runs with that history and the new message. Tool calls are streamed as `tool_start` and `tool_end` events, and answer tokens as `chunk` events.
+4. The final assistant message is saved with its tool calls and sources, and returned in the `done` event.
 
 ## Tech stack
 
 | Part        | Stack                                                                  |
 | ----------- | ---------------------------------------------------------------------- |
-| Agent       | Claude via the Anthropic Python SDK, or Gemini 2.5 Flash via LangChain |
-| Tools       | Tavily search, custom MCP server (FastMCP, `mcp` client)               |
+| Agent       | Claude via the Anthropic Python SDK, or Gemini via LangGraph           |
+| Tools       | Tavily search, MCP server (FastMCP) via the official MCP Python SDK    |
 | Backend     | FastAPI, Pydantic v2 + Pydantic Settings, SSE, httpx                   |
 | Data & auth | Supabase Auth + Postgres with RLS                                      |
 | Frontend    | React 18, Vite, TypeScript, Tailwind CSS v4, shadcn/ui, React Router 7 |
