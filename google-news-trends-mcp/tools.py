@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from email.utils import parsedate_to_datetime
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncContextDecorator, asynccontextmanager
 from typing import Annotated, Any, Optional, TYPE_CHECKING, cast, Literal, overload
@@ -190,13 +191,16 @@ def download_article_with_scraper(url) -> newspaper.Article | None:
 
 
 def decode_url(url: str) -> str:
-    if url.startswith("https://news.google.com/rss/"):
-        try:
-            decoded_url = gnewsdecoder(url)
-            if decoded_url.get("status"):
-                return decoded_url["decoded_url"]
-        except Exception:
-            return ""
+    """The publisher's URL behind a Google News link, or "" if it cannot be decoded."""
+    if not url.startswith("https://news.google.com/rss/"):
+        return ""
+    try:
+        result = gnewsdecoder(url)
+    except Exception:
+        return ""
+    # googlenewsdecoder reports success as "status" in older releases and "success" in newer ones.
+    if result.get("success") or result.get("status"):
+        return result.get("decoded_url") or ""
     return ""
 
 
@@ -257,6 +261,50 @@ async def process_gnews_articles(
 
     results = await asyncio.gather(*(fetch(gnews_article) for gnews_article in gnews_articles))
     return [article for article in results if article is not None]
+
+
+def _feed_title(title: str, publisher: str | None) -> str:
+    """Google News titles end with " - Publisher"; drop it when the publisher is known."""
+    suffix = f" - {publisher}" if publisher else ""
+    return title[: -len(suffix)] if suffix and title.endswith(suffix) else title
+
+
+def _iso_date(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        return parsedate_to_datetime(value).isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
+async def headlines_from_feed(
+    gnews_articles: list[dict], *, max_concurrency: int = MAX_CONCURRENT_DOWNLOADS
+) -> list[ArticleOut]:
+    """
+    Headlines straight from the Google News feed: title, publisher, date and the
+    publisher's link, without downloading any article. Links that cannot be decoded
+    keep their Google News URL, which still redirects to the article.
+    """
+    semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def one(item: dict) -> ArticleOut | None:
+        feed_url = item.get("url") or ""
+        title = item.get("title") or ""
+        if not (feed_url and title):
+            return None
+        async with semaphore:
+            url = await asyncio.to_thread(decode_url, feed_url)
+        publisher = (item.get("publisher") or {}).get("title") or None
+        return ArticleOut(
+            title=_feed_title(title, publisher),
+            url=url or feed_url,
+            meta_site_name=publisher,
+            publish_date=_iso_date(item.get("published date")),
+        )
+
+    results = await asyncio.gather(*(one(item) for item in gnews_articles))
+    return [r for r in results if r is not None]
 
 
 async def fetch_news_by_keyword(
@@ -480,7 +528,7 @@ async def get_news_by_keyword(
     full_data: Annotated[
         bool,
         Field(
-            description="Return full data for each article. If False a summary should be created by setting the summarize flag"
+            description="Return full data for each article. With full_data and summarize both False, return headlines only (title, link, publisher, date) without downloading the articles."
         ),
     ] = False,
     summarize: Annotated[
@@ -490,6 +538,9 @@ async def get_news_by_keyword(
         ),
     ] = True,
 ) -> list[ArticleOut]:
+    if not (full_data or summarize):
+        client = news_client(period, max_results)
+        return await headlines_from_feed(await asyncio.to_thread(client.get_news, keyword) or [])
     set_newspaper_article_fields(full_data)
     articles = await fetch_news_by_keyword(
         keyword=keyword,
@@ -512,7 +563,7 @@ async def get_news_by_location(
     full_data: Annotated[
         bool,
         Field(
-            description="Return full data for each article. If False a summary should be created by setting the summarize flag"
+            description="Return full data for each article. With full_data and summarize both False, return headlines only (title, link, publisher, date) without downloading the articles."
         ),
     ] = False,
     summarize: Annotated[
@@ -522,6 +573,9 @@ async def get_news_by_location(
         ),
     ] = True,
 ) -> list[ArticleOut]:
+    if not (full_data or summarize):
+        client = news_client(period, max_results)
+        return await headlines_from_feed(await asyncio.to_thread(client.get_news_by_location, location) or [])
     set_newspaper_article_fields(full_data)
     articles = await fetch_news_by_location(
         location=location,
@@ -544,7 +598,7 @@ async def get_news_by_topic(
     full_data: Annotated[
         bool,
         Field(
-            description="Return full data for each article. If False a summary should be created by setting the summarize flag"
+            description="Return full data for each article. With full_data and summarize both False, return headlines only (title, link, publisher, date) without downloading the articles."
         ),
     ] = False,
     summarize: Annotated[
@@ -554,6 +608,9 @@ async def get_news_by_topic(
         ),
     ] = True,
 ) -> list[ArticleOut]:
+    if not (full_data or summarize):
+        client = news_client(period, max_results)
+        return await headlines_from_feed(await asyncio.to_thread(client.get_news_by_topic, topic) or [])
     set_newspaper_article_fields(full_data)
     articles = await fetch_news_by_topic(
         topic=topic,
@@ -575,7 +632,7 @@ async def get_top_news(
     full_data: Annotated[
         bool,
         Field(
-            description="Return full data for each article. If False a summary should be created by setting the summarize flag"
+            description="Return full data for each article. With full_data and summarize both False, return headlines only (title, link, publisher, date) without downloading the articles."
         ),
     ] = False,
     summarize: Annotated[
@@ -585,6 +642,9 @@ async def get_top_news(
         ),
     ] = True,
 ) -> list[ArticleOut]:
+    if not (full_data or summarize):
+        client = news_client(period, max_results)
+        return await headlines_from_feed(await asyncio.to_thread(client.get_top_news) or [])
     set_newspaper_article_fields(full_data)
     articles = await fetch_top_news(
         period=period,

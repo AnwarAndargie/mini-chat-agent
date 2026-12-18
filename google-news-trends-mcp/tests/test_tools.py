@@ -118,3 +118,60 @@ async def test_trending_terms_sorted_by_volume(monkeypatch):
     result = await tools.fetch_trending_terms(geo="US", full_data=False)
 
     assert [t["keyword"] for t in result] == ["big", "mid", "small", "unknown"]
+
+
+FEED_URL = "https://news.google.com/rss/articles/abc"
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        ({"success": True, "decoded_url": "https://npr.org/a"}, "https://npr.org/a"),  # current releases
+        ({"status": True, "decoded_url": "https://npr.org/a"}, "https://npr.org/a"),  # older releases
+        ({"success": False, "message": "rate limited"}, ""),
+    ],
+)
+def test_decode_url_handles_both_result_shapes(monkeypatch, result, expected):
+    monkeypatch.setattr(tools, "gnewsdecoder", lambda url: result)
+    assert tools.decode_url(FEED_URL) == expected
+
+
+def test_decode_url_ignores_other_links_and_errors(monkeypatch):
+    def boom(url):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(tools, "gnewsdecoder", boom)
+    assert tools.decode_url(FEED_URL) == ""
+    assert tools.decode_url("https://example.com/a") == ""
+
+
+async def test_headlines_come_from_the_feed_without_downloading(monkeypatch):
+    decoded = {f"{FEED_URL}/1": "https://www.npr.org/farm-bill"}
+    monkeypatch.setattr(tools, "decode_url", lambda url: decoded.get(url, ""))
+
+    async def no_download(url):
+        raise AssertionError("headline mode must not download articles")
+
+    monkeypatch.setattr(tools, "download_article", no_download)
+    feed = [
+        {
+            "title": "Congress passes farm bill - NPR",
+            "url": f"{FEED_URL}/1",
+            "published date": "Fri, 18 Dec 2026 15:53:15 GMT",
+            "publisher": {"href": "https://www.npr.org", "title": "NPR"},
+        },
+        {"title": "Undecodable - Example", "url": f"{FEED_URL}/2", "publisher": {"title": "Example"}},
+        {"title": "", "url": f"{FEED_URL}/3"},  # incomplete items are skipped
+    ]
+
+    out = [a.model_dump() for a in await tools.headlines_from_feed(feed)]
+
+    assert out == [
+        {
+            "title": "Congress passes farm bill",
+            "url": "https://www.npr.org/farm-bill",
+            "meta_site_name": "NPR",
+            "publish_date": "2026-12-18T15:53:15+00:00",
+        },
+        {"title": "Undecodable", "url": f"{FEED_URL}/2", "meta_site_name": "Example"},
+    ]

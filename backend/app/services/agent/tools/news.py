@@ -130,7 +130,7 @@ def format_articles(data: Any) -> ToolOutput:
     for i, article in enumerate(articles, start=1):
         url = str(article["url"])
         title = str(article.get("title") or url)
-        publisher = publisher_of(url)
+        publisher = str(article.get("meta_site_name") or "") or publisher_of(url)
         published = article.get("publish_date")
         meta = ", ".join(p for p in (publisher, str(published)[:10] if published else None) if p)
         lines.append(f"[{i}] {title}" + (f" ({meta})" if meta else "") + f"\n    {url}")

@@ -128,3 +128,15 @@ async def test_tools_are_enabled_only_when_configured(monkeypatch: pytest.Monkey
     monkeypatch.setattr(registry, "get_mcp_connection", lambda: connection_to(fake_news_server([])))
     names = [t.name for t in await registry.get_enabled_tools()]
     assert names == ["tavily_web_search", "get_trending_terms", "get_news_by_keyword", "get_top_news"]
+
+
+def test_format_articles_prefers_the_feed_publisher():
+    out = format_articles(
+        [
+            {"title": "Farm bill passes", "url": "https://www.npr.org/a", "meta_site_name": "NPR",
+             "publish_date": "2026-12-18T15:53:15+00:00"},
+            {"title": "Undecoded link", "url": "https://news.google.com/rss/articles/x"},
+        ]
+    )  # fmt: skip
+    assert "[1] Farm bill passes (NPR, 2026-12-18)" in out.content
+    assert [s.publisher for s in out.sources] == ["NPR", "news.google.com"]
