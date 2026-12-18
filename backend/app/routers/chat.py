@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from app.core.auth import AuthenticatedUser
 from app.core.logging import request_id_var
-from app.dependencies import enforce_chat_rate_limit, get_current_user
+from app.dependencies import enforce_chat_rate_limit, get_current_user, require_configured_llm
 from app.schemas.chat import (
     ConversationListResponse,
     ConversationResponse,
@@ -81,7 +81,7 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
-@router.post("/message", response_model=SendMessageResponse)
+@router.post("/message", response_model=SendMessageResponse, dependencies=[Depends(require_configured_llm)])
 async def send_message(body: SendMessageRequest, user: AuthenticatedUser = Depends(enforce_chat_rate_limit)):
     """
     Send a message and receive the assistant's reply.
@@ -105,7 +105,7 @@ async def send_message(body: SendMessageRequest, user: AuthenticatedUser = Depen
     )
 
 
-@router.post("/message/stream")
+@router.post("/message/stream", dependencies=[Depends(require_configured_llm)])
 async def send_message_stream(body: SendMessageRequest, user: AuthenticatedUser = Depends(enforce_chat_rate_limit)):
     """
     Stream the assistant reply as Server-Sent Events.

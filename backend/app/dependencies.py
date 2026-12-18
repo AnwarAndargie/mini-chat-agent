@@ -51,6 +51,16 @@ async def get_current_user(
         raise _unauthorized("Invalid or expired token") from e
 
 
+def require_configured_llm() -> None:
+    """Refuse chat turns up front when the selected LLM provider has no credentials."""
+    if not settings.llm_configured:
+        logger.warning("chat refused: no credentials for LLM_PROVIDER=%s", settings.llm_provider)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The assistant is not available right now. Please try again later.",
+        )
+
+
 async def enforce_chat_rate_limit(user: AuthenticatedUser = Depends(get_current_user)) -> AuthenticatedUser:
     """Limit how many messages one user can send per minute (CHAT_RATE_LIMIT_PER_MINUTE, 0 = off)."""
     retry_after = _chat_limiter.acquire(user.id)

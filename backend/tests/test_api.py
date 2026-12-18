@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import dependencies
+from app.core import settings
 from app.core.auth import SupabaseTokenVerifier
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.main import app
@@ -24,6 +25,8 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     verifier = SupabaseTokenVerifier(SUPABASE_URL, TEST_SECRET)
     monkeypatch.setattr(dependencies, "get_token_verifier", lambda: verifier)
     monkeypatch.setattr(dependencies, "_chat_limiter", SlidingWindowRateLimiter(limit=100, window_seconds=60))
+    monkeypatch.setattr(settings, "llm_provider", "gemini")
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
     return TestClient(app)
 
 
@@ -214,3 +217,20 @@ def test_malformed_optional_message_fields_are_dropped():
     message = chat_router._message_to_response(stored)
 
     assert (message.tool_calls, message.metrics, message.tools_used, message.interrupted) == (None, None, None, False)
+
+
+def test_chat_is_refused_up_front_without_model_credentials(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(dependencies, "_chat_limiter", SlidingWindowRateLimiter(limit=1, window_seconds=60))
+
+    async def must_not_run(**kwargs):
+        raise AssertionError("no turn should start")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(chat_router.chat_service, "send_message_stream", must_not_run)
+
+    for path in ("/chat/message", "/chat/message/stream", "/chat/message/stream"):
+        response = client.post(path, json={"message": "hi"}, headers=AUTH)
+        # 503 every time: a refused message does not use up the user's rate limit
+        assert response.status_code == 503
+        assert response.json()["detail"] == "The assistant is not available right now. Please try again later."
