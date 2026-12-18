@@ -1,9 +1,12 @@
 <div align="center">
 
-# Pulse
+# Stringer
 
-**A research agent for what's happening right now. Ask what's trending or what's in the news. Pulse pulls live
-Google Trends, Google News and web results through its tools, streams an answer and cites every source.**
+**What's trending, why, and where it came from.**
+
+A stringer is a reporter who goes out, gathers the story and files it with sources. This one is an AI agent: ask
+what's trending or what's in the news, and it reads live Google Trends, Google News and the web through its
+tools, streams a short answer and cites every source.
 
 [![CI](https://github.com/AnwarAndargie/mini-chat-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/AnwarAndargie/mini-chat-agent/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
@@ -16,7 +19,7 @@ Google Trends, Google News and web results through its tools, streams an answer 
 ![Supabase](https://img.shields.io/badge/Supabase-3FCF8E?style=flat-square&logo=supabase&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
 
-![Pulse answering "What's trending in the US right now, and why?" with a tool timeline, cited sources and turn metrics](docs/demo/pulse-demo.gif)
+![Stringer answering "What's trending in the US right now, and why?" with a tool timeline, cited sources and turn metrics](docs/demo/stringer-demo.gif)
 
 <sub>Recorded against the bundled mock API (`npm run demo:record`); sources in the recording are placeholders.</sub>
 
@@ -24,7 +27,7 @@ Google Trends, Google News and web results through its tools, streams an answer 
 
 ## What it does
 
-You ask *"What's trending in the US right now, and why?"*. Pulse decides which tools it needs, calls them
+You ask *"What's trending in the US right now, and why?"*. Stringer decides which tools it needs, calls them
 (several at once when it can) and shows each call as it happens. Then it streams an answer with inline
 citations and a numbered list of sources. Under each reply you see the model, the latency, the time to first
 token and the token counts. Questions that need no live data are answered directly, without tools.
@@ -100,7 +103,7 @@ A turn:
 
 ```bash
 cd frontend && npm install
-npm run mock-api        # scripted Pulse API on :8000
+npm run mock-api        # scripted Stringer API on :8000
 npm run dev             # http://localhost:5173, any email and password
 ```
 

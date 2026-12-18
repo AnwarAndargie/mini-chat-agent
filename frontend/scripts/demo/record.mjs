@@ -2,7 +2,7 @@
  * Records the README demo: sign in, ask what's trending, follow up, all against the
  * mock API, so the recording needs no keys and looks the same every time.
  *
- *   npm run demo:record        # builds the UI, then writes docs/demo/pulse-demo.{webm,gif}
+ *   npm run demo:record        # builds the UI, then writes docs/demo/stringer-demo.{webm,gif}
  *
  * Needs Playwright's Chromium (npx playwright install chromium) and, for the GIF, ffmpeg.
  */
@@ -36,7 +36,7 @@ async function ask(page, question) {
 async function performDemo(page) {
     await page.goto(`http://localhost:${UI_PORT}/auth`)
     await pause(page, 800)
-    await page.getByPlaceholder("m@example.com").pressSequentially("demo@pulse.dev", { delay: 30 })
+    await page.getByPlaceholder("m@example.com").pressSequentially("demo@stringer.dev", { delay: 30 })
     await page.getByPlaceholder("••••••").pressSequentially("demo-password", { delay: 25 })
     await page.getByRole("button", { name: "Sign In" }).click()
 
@@ -68,13 +68,13 @@ async function main() {
         const page = await context.newPage()
         await performDemo(page)
         await context.close() // finishes the video file
-        const video = join(OUT_DIR, "pulse-demo.webm")
+        const video = join(OUT_DIR, "stringer-demo.webm")
         renameSync(await page.video().path(), video)
         rmSync(videoDir, { recursive: true, force: true })
         console.log(`video: ${video}`)
         try {
-            toGif(video, join(OUT_DIR, "pulse-demo.gif"))
-            console.log(`gif:   ${join(OUT_DIR, "pulse-demo.gif")}`)
+            toGif(video, join(OUT_DIR, "stringer-demo.gif"))
+            console.log(`gif:   ${join(OUT_DIR, "stringer-demo.gif")}`)
         } catch {
             console.warn("ffmpeg not found or failed; kept the video only")
         }

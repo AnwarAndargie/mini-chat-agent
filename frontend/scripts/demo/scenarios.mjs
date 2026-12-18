@@ -1,5 +1,5 @@
 /**
- * Scripted agent turns for the mock API: what Pulse "does" for a given prompt.
+ * Scripted agent turns for the mock API: what Stringer "does" for a given prompt.
  *
  * Each scenario is a list of steps the mock API turns into SSE events with
  * realistic pacing: tool calls take time, answer text streams word by word.
@@ -65,7 +65,7 @@ export const FALLBACK = {
     match: /.*/,
     tools: [],
     answer:
-        "This is the Pulse demo server, which only knows a few scripted questions. " +
+        "This is the Stringer demo server, which only knows a few scripted questions. " +
         "Run the real backend to ask anything.",
 }
 

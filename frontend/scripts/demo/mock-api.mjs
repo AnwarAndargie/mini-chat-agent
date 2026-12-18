@@ -1,5 +1,5 @@
 /**
- * A stand-in for the Pulse API that streams scripted answers.
+ * A stand-in for the Stringer API that streams scripted answers.
  *
  *   node scripts/demo/mock-api.mjs            # listens on :8000, where the UI expects the API
  *   PORT=8100 node scripts/demo/mock-api.mjs
@@ -129,5 +129,5 @@ export function createMockApi() {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const port = Number(process.env.PORT ?? 8000)
-    createMockApi().listen(port, () => console.log(`Pulse demo API on http://localhost:${port}`))
+    createMockApi().listen(port, () => console.log(`Stringer demo API on http://localhost:${port}`))
 }

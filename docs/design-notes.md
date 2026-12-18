@@ -1,6 +1,6 @@
-# Pulse: design notes
+# Stringer: design notes
 
-Pulse answers questions about what is happening right now, such as trending searches, the news and recent
+Stringer answers questions about what is happening right now, such as trending searches, the news and recent
 events, and cites where each claim came from. This document explains how it is built and why, and what was
 traded off along the way.
 
@@ -13,7 +13,7 @@ cutoff, and when it guesses, it guesses confidently. A useful answer needs three
 2. **Provenance**: the reader should be able to check every claim.
 3. **Honest failure**: when a data source is down, say so rather than invent.
 
-Pulse is a tool-using agent built around those three needs. The rest of the system (auth, storage,
+Stringer is a tool-using agent built around those three needs. The rest of the system (auth, storage,
 streaming and ops) exists so that it can run as a multi-user product rather than a notebook.
 
 ## Shape of a turn

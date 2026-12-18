@@ -108,7 +108,7 @@ async def test_successful_listing_is_cached(calls):
     [
         ("http://google-trends-mcp:8080", "http://google-trends-mcp:8080/mcp/"),
         ("https://mcp.example.com/", "https://mcp.example.com/mcp/"),
-        ("pulse-mcp:8080", "http://pulse-mcp:8080/mcp/"),  # a private service's host:port
+        ("stringer-mcp:8080", "http://stringer-mcp:8080/mcp/"),  # a private service's host:port
         ("  ", ""),
     ],
 )
