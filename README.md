@@ -60,7 +60,7 @@ and conversations live in Supabase, isolated with Postgres row-level security.
   async and goes through RLS. Messages are rate limited per user, with `429` and `Retry-After`. Request IDs and
   JSON logs give observability. Containers run as non-root with health checks, and a Render blueprint is
   included.
-- **Tested offline.** 123 backend tests drive the real Anthropic SDK and MCP client against in-memory
+- **Tested offline.** 125 backend tests drive the real Anthropic SDK and MCP client against in-memory
   transports, with no network or keys. CI runs ruff, pytest, the MCP server's tests, ESLint, the TypeScript build
   and the Docker builds.
 
