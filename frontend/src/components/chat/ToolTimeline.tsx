@@ -8,7 +8,7 @@ import type { ToolActivity } from "@/types/chat"
 export function ToolTimeline({ items, className }: { items: ToolActivity[]; className?: string }) {
     if (items.length === 0) return null
     return (
-        <ol className={cn("flex flex-col gap-1 text-xs text-muted-foreground", className)} aria-label="Tool calls">
+        <ol className={cn("flex max-w-full flex-col gap-1 text-xs text-muted-foreground", className)} aria-label="Tool calls">
             {items.map((item) => {
                 const Icon = toolPresentation(item.tool).icon
                 const sources = item.call?.sources.length ?? 0
