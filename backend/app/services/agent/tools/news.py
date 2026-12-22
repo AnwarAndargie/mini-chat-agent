@@ -11,13 +11,14 @@ tool the server actually advertises are offered to the model.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
-from app.services.agent.tools.base import AgentTool, Source, ToolOutput, dedupe_sources, publisher_of
+from app.services.agent.tools.base import AgentTool, Source, ToolOutput, Trend, dedupe_sources, publisher_of
 from app.services.tools.mcp_client import McpConnection, McpToolError
 
 logger = logging.getLogger(__name__)
@@ -143,15 +144,27 @@ def format_articles(data: Any) -> ToolOutput:
     return ToolOutput("\n".join(lines), dedupe_sources(sources, _MAX_SOURCES))
 
 
+_VOLUME = re.compile(r"(\d+(?:\.\d+)?)([KM]?)\+?")
+_VOLUME_UNITS = {"": 1, "K": 1_000, "M": 1_000_000}
+
+
+def parse_volume(volume: Any) -> int | None:
+    """Google's search volume as a number: '200K+' and '200,000+' both give 200000."""
+    match = _VOLUME.fullmatch(str(volume or "").strip().upper().replace(",", ""))
+    return round(float(match[1]) * _VOLUME_UNITS[match[2]]) if match else None
+
+
 def format_trends(data: Any) -> ToolOutput:
     trends = [t for t in (data if isinstance(data, list) else []) if isinstance(t, dict) and t.get("keyword")]
     if not trends:
         return ToolOutput("No trending terms returned.")
     lines: list[str] = []
     sources: list[Source] = []
+    ranked: list[Trend] = []
     for i, trend in enumerate(trends[:_TRENDS_SHOWN], start=1):
         volume = trend.get("volume")
         lines.append(f"{i}. {trend['keyword']}" + (f" ({volume} searches)" if volume else ""))
+        ranked.append(Trend(term=str(trend["keyword"]), volume=parse_volume(volume)))
         related = trend.get("trend_keywords") or []
         if related:
             lines.append(f"   related: {', '.join(str(k) for k in related[:5])}")
@@ -163,7 +176,7 @@ def format_trends(data: Any) -> ToolOutput:
             publisher = item.get("source") or publisher_of(url)
             lines.append(f"   news: {title} ({publisher}) {url}")
             sources.append(Source(title=title, url=url, publisher=publisher))
-    return ToolOutput("\n".join(lines), dedupe_sources(sources, _MAX_SOURCES))
+    return ToolOutput("\n".join(lines), dedupe_sources(sources, _MAX_SOURCES), tuple(ranked))
 
 
 # -----------------------------------------------------------------------------

@@ -5,7 +5,7 @@ Events an agent turn emits, shared by every LLM provider.
     {"type": "tool_start", "id": "...", "tool": "<name>"}    the model began a tool call
     {"type": "tool_end", "id": "...", "tool": "<name>",      the tool finished
      "input": {...}, "is_error": bool, "sources": [...],
-     "duration_ms": int, "output": "..."}
+     "trends": [...], "duration_ms": int, "output": "..."}
     {"type": "usage", "model": "...",                        one model call's token usage
      "input_tokens": int, "output_tokens": int}
 
@@ -39,6 +39,7 @@ def tool_end(call_id: str, tool: str, arguments: Any, output: ToolOutput, durati
         "input": arguments if isinstance(arguments, dict) else {},
         "is_error": output.is_error,
         "sources": [s.to_dict() for s in output.sources],
+        "trends": [t.to_dict() for t in output.trends],
         "duration_ms": duration_ms,
         "output": output.content,
     }

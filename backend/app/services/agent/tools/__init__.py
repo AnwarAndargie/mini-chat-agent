@@ -12,6 +12,7 @@ from app.services.agent.tools.base import (
     Source,
     ToolInputError,
     ToolOutput,
+    Trend,
     describe_validation_error,
     execute,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "Source",
     "ToolInputError",
     "ToolOutput",
+    "Trend",
     "describe_validation_error",
     "execute",
     "get_enabled_tools",

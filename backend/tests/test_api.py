@@ -187,7 +187,9 @@ def test_stored_message_maps_tool_calls_metrics_and_interruption():
         "content": "Partial",
         "timestamp": "2026-01-01T00:00:00Z",
         "tool_calls": [
-            {"id": "c1", "tool": "get_top_news", "input": {}, "sources": [{"title": "T", "url": "https://x"}]}
+            # Stored before tool calls carried trends: the field defaults to an empty list.
+            {"id": "c1", "tool": "get_top_news", "input": {}, "sources": [{"title": "T", "url": "https://x"}]},
+            {"id": "c2", "tool": "get_trending_terms", "input": {}, "trends": [{"term": "snow", "volume": 200_000}]},
         ],
         "metadata": {
             "tools_used": ["get_top_news"],
@@ -199,6 +201,8 @@ def test_stored_message_maps_tool_calls_metrics_and_interruption():
     message = chat_router._message_to_response(stored)
 
     assert message.tool_calls[0].sources[0].url == "https://x"
+    assert message.tool_calls[0].trends == []
+    assert message.tool_calls[1].trends[0].volume == 200_000
     assert message.metrics.latency_ms == 900
     assert message.interrupted is True
 

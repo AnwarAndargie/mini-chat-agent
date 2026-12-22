@@ -41,11 +41,23 @@ class Source:
 
 
 @dataclass(frozen=True)
+class Trend:
+    """A trending search. `volume` is the least number of searches Google reports for it."""
+
+    term: str
+    volume: int | None = None
+
+    def to_dict(self) -> dict[str, str | int | None]:
+        return {"term": self.term, "volume": self.volume}
+
+
+@dataclass(frozen=True)
 class ToolOutput:
-    """What a tool returns: text for the model, plus the sources behind it."""
+    """What a tool returns: text for the model, plus the sources and trend data behind it."""
 
     content: str
     sources: tuple[Source, ...] = field(default_factory=tuple)
+    trends: tuple[Trend, ...] = field(default_factory=tuple)
     is_error: bool = False
 
     @classmethod

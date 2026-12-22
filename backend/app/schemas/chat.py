@@ -18,7 +18,8 @@ Stream (POST /chat/message/stream) returns Server-Sent Events (text/event-stream
   - {"type": "chunk", "content": "..."}  (one or more; append to UI for real-time effect)
   - {"type": "tool_start", "id": "...", "tool": "..."}
   - {"type": "tool_end", "id": "...", "tool": "...", "input": {...}, "is_error": false,
-     "sources": [{"title", "url", "publisher"?, "published"?}], "duration_ms": 0}
+     "sources": [{"title", "url", "publisher"?, "published"?}],
+     "trends": [{"term", "volume"}], "duration_ms": 0}
   - {"type": "done", "conversation_id": "...", "conversation_created": bool, "message_id": "...",
      "message": {...}, "metrics": {...}}   (metrics: see TurnMetricsResponse)
   - {"type": "error", "detail": "...", "request_id": "..."}   (on failure)
@@ -64,6 +65,13 @@ class SourceResponse(BaseModel):
     published: str | None = None
 
 
+class TrendResponse(BaseModel):
+    """A trending search, with the least number of searches Google reports for it."""
+
+    term: str
+    volume: int | None = None
+
+
 class ToolCallResponse(BaseModel):
     """A tool call the agent made while writing a reply."""
 
@@ -72,6 +80,7 @@ class ToolCallResponse(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     is_error: bool = False
     sources: list[SourceResponse] = Field(default_factory=list)
+    trends: list[TrendResponse] = Field(default_factory=list, description="Ranked trending searches, if any")
     duration_ms: int | None = None
 
 

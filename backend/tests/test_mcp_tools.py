@@ -42,6 +42,10 @@ async def test_trends_call_normalizes_input_and_returns_cited_sources(calls):
     assert "related: penalties, highlights" in output.content
     assert [s.url for s in output.sources] == [ARTICLE["url"]]
     assert output.sources[0].publisher == "BBC"
+    assert [t.to_dict() for t in output.trends] == [
+        {"term": "cup final", "volume": 500_000},
+        {"term": "snow", "volume": 100_000},
+    ]
 
 
 async def test_news_call_requests_light_fetch_and_numbers_articles(calls):

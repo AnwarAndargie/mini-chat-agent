@@ -14,6 +14,7 @@ from app.services.agent.tools.news import (
     TrendingTermsInput,
     format_articles,
     format_trends,
+    parse_volume,
 )
 from app.services.agent.tools.web_search import WebSearchInput, format_search_result
 from tests.mcp_fakes import connection_to, fake_news_server
@@ -81,6 +82,22 @@ def test_format_articles_and_trends_handle_empty_and_malformed_data():
     assert format_articles([]).content == "No articles found."
     assert format_articles({"unexpected": True}).content == "No articles found."
     assert format_trends(["not a dict"]).content == "No trending terms returned."
+
+
+@pytest.mark.parametrize(
+    ("raw", "volume"),
+    [
+        ("200K+", 200_000),
+        ("2.5M+", 2_500_000),
+        ("20,000+", 20_000),
+        (500, 500),
+        (None, None),
+        ("", None),
+        ("a lot", None),
+    ],
+)
+def test_parse_volume(raw: object, volume: int | None):
+    assert parse_volume(raw) == volume
 
 
 async def test_web_search_calls_tavily_with_validated_query(monkeypatch: pytest.MonkeyPatch):
