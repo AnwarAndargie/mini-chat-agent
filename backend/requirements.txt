@@ -1,22 +1,22 @@
 # Web framework
-fastapi==0.168.1
+fastapi==0.168.3
 uvicorn[standard]==0.58.0
 pydantic==2.14.4
 pydantic-settings==2.16.4
-httpx==0.28.1
+httpx==0.29.0
 
 # LLM providers
 # Gemini runs as a LangGraph state graph on LangChain's Gemini chat model
 langchain-core==1.9.5
 langchain-google-genai==4.6.0
-langgraph==1.3.4
+langgraph==1.3.5
 # Claude runs on the official Anthropic SDK
-anthropic==2.22.0
+anthropic==2.23.0
 
 # Tools
 tavily-python==0.8.5
 # Official MCP client for the Google News / Trends server
-mcp==2.3.0
+mcp==2.4.0
 httpx2==2.18.1
 
 # Auth + database: Supabase's async PostgREST and Auth clients, local JWT verification
