@@ -8,7 +8,7 @@ import {
 import { login as apiLogin, register as apiRegister, logout as apiLogout } from "@/api/auth";
 import { getAuthToken, getStoredUser, setAuthToken, setStoredUser } from "@/api/client";
 import { AuthContext, type AuthContextValue } from "@/state/auth-context";
-import type { LoginCredentials, RegisterCredentials, User } from "@/types/auth";
+import type { Credentials, User } from "@/types/auth";
 
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -20,7 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isAuthenticated = !!token && !!user;
 
-  const login = useCallback(async (credentials: LoginCredentials) => {
+  const login = useCallback(async (credentials: Credentials) => {
     setError(null);
     setSuccessMessage(null);
     try {
@@ -34,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const register = useCallback(async (credentials: RegisterCredentials) => {
+  const register = useCallback(async (credentials: Credentials) => {
     setError(null);
     setSuccessMessage(null);
     try {

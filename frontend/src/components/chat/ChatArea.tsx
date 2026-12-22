@@ -1,152 +1,62 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { Globe, Loader2, MapPin, Newspaper, TrendingUp } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
-import { ChatInput } from "@/components/chat/ChatInput"
-import { MessageBubble } from "@/components/chat/MessageBubble"
-import { activityFromCalls, collectSources } from "@/lib/tools"
+import { useState } from "react"
+import { X } from "lucide-react"
+import { Composer } from "@/components/chat/Composer"
+import { Home } from "@/components/chat/Home"
+import { Thread } from "@/components/chat/Thread"
 import { useChat } from "@/state/chat-context"
 
-/* Starter questions for an empty chat; each exercises a different tool. */
-const SUGGESTED_PROMPTS = [
-    { label: "What's trending in the US right now, and why?", icon: TrendingUp },
-    { label: "Top technology stories this week", icon: Newspaper },
-    { label: "What's in the news in Berlin today?", icon: MapPin },
-    { label: "Top headlines right now", icon: Globe },
-] as const
-
+/** The main panel: the home screen for a new chat, otherwise the thread. */
 export function ChatArea() {
-    const {
-        activeConversationId,
-        messages,
-        messagesLoading,
-        isStreaming,
-        streamingContent,
-        toolActivity,
-        error,
-        sendMessage,
-        stopStreaming,
-        clearError,
-    } = useChat()
+    const { activeConversationId, messages, isStreaming, error, sendMessage, stopStreaming, clearError } = useChat()
+    const [draft, setDraft] = useState("")
+    const isNewChat = !activeConversationId && messages.length === 0 && !isStreaming
 
-    const [input, setInput] = useState("")
-    const endRef = useRef<HTMLDivElement>(null)
-    const textareaRef = useRef<HTMLTextAreaElement>(null)
+    const ask = (question: string) => {
+        if (!question || isStreaming) return
+        setDraft("")
+        void sendMessage(question)
+    }
 
-    const hasMessages = messages.length > 0 || isStreaming
-    const isEmptyChat = !activeConversationId && !hasMessages
-
-    /* Keep the newest content in view. */
-    useEffect(() => {
-        endRef.current?.scrollIntoView({ block: "end" })
-    }, [messages, streamingContent, toolActivity])
-
-    const handleSend = useCallback(async () => {
-        const text = input.trim()
-        if (!text || isStreaming) return
-        setInput("")
-        await sendMessage(text)
-        textareaRef.current?.focus()
-    }, [input, isStreaming, sendMessage])
-
-    const handlePrompt = useCallback((prompt: string) => {
-        setInput(prompt)
-        textareaRef.current?.focus()
-    }, [])
-
-    const chatInput = (
-        <ChatInput
-            ref={textareaRef}
-            value={input}
-            onChange={setInput}
-            onSend={handleSend}
+    const composer = (
+        <Composer
+            value={draft}
+            onChange={setDraft}
+            onSend={() => ask(draft.trim())}
             onStop={stopStreaming}
             isStreaming={isStreaming}
+            placeholder={isNewChat ? "Ask about a trend or a story" : "Ask a follow-up"}
         />
     )
 
     return (
-        <div className="relative flex h-full flex-col bg-background">
-            <div className="shrink-0 flex justify-center py-3 px-4">
-                <span className="inline-flex items-center gap-1.5 rounded-md bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-                    Live trends, news &amp; web search, with sources
-                </span>
-            </div>
-
-            {error && (
-                <div className="mx-auto w-full max-w-2xl px-4" role="alert">
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-                        <span>{error}</span>
-                        <button onClick={clearError} className="shrink-0 text-xs font-medium underline underline-offset-2">
-                            Dismiss
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {isEmptyChat && !messagesLoading && (
-                <div className="flex flex-1 flex-col items-center justify-center p-4 md:p-8">
-                    <div className="flex w-full max-w-2xl flex-col items-center space-y-8">
-                        <h1 className="text-4xl font-semibold tracking-tighter text-center sm:text-5xl text-foreground">
-                            What's happening right now?
-                        </h1>
-                        {chatInput}
-                        <div className="grid w-full gap-2 sm:grid-cols-2">
-                            {SUGGESTED_PROMPTS.map(({ label, icon: Icon }) => (
-                                <Button
-                                    key={label}
-                                    variant="outline"
-                                    onClick={() => handlePrompt(label)}
-                                    className="h-auto justify-start gap-2 whitespace-normal rounded-lg px-3 py-2.5 text-left font-normal"
-                                >
-                                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                                    {label}
-                                </Button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {(hasMessages || messagesLoading) && (
+        <div className="flex min-h-0 flex-1 flex-col">
+            {error && <ErrorBanner message={error} onDismiss={clearError} />}
+            {isNewChat ? (
+                <Home composer={composer} onAsk={ask} />
+            ) : (
                 <>
-                    <ScrollArea className="flex-1 min-h-0">
-                        <div className="mx-auto w-full max-w-2xl px-4 py-4">
-                            {messagesLoading && messages.length === 0 && (
-                                <div className="flex items-center justify-center py-12 text-muted-foreground">
-                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                </div>
-                            )}
-
-                            {messages.map((msg) => (
-                                <MessageBubble
-                                    key={msg.id}
-                                    role={msg.role}
-                                    content={msg.content}
-                                    interrupted={msg.interrupted}
-                                    toolActivity={activityFromCalls(msg.tool_calls)}
-                                    sources={collectSources(msg.tool_calls)}
-                                    metrics={msg.metrics}
-                                />
-                            ))}
-
-                            {isStreaming && (
-                                <MessageBubble
-                                    role="assistant"
-                                    content={streamingContent}
-                                    toolActivity={toolActivity}
-                                    isStreaming
-                                />
-                            )}
-                            <div ref={endRef} />
-                        </div>
-                    </ScrollArea>
-
-                    <div className="shrink-0 border-t border-border bg-background/80 backdrop-blur-sm px-4 py-3">
-                        <div className="mx-auto w-full max-w-2xl">{chatInput}</div>
+                    <Thread />
+                    <div className="relative shrink-0 px-5 pb-5 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-10 before:bg-linear-to-t before:from-background sm:px-8">
+                        <div className="mx-auto w-full max-w-[62rem]">{composer}</div>
                     </div>
                 </>
             )}
+        </div>
+    )
+}
+
+function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+    return (
+        <div role="alert" className="flex items-center gap-3 border-b bg-destructive/8 py-2 pr-2 pl-5 text-sm sm:pl-8">
+            <p className="min-w-0 flex-1 font-medium text-destructive">{message}</p>
+            <button
+                type="button"
+                onClick={onDismiss}
+                aria-label="Dismiss"
+                className="flex size-8 items-center justify-center rounded-lg text-destructive hover:bg-destructive/10"
+            >
+                <X className="size-4" />
+            </button>
         </div>
     )
 }

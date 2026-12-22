@@ -1,52 +1,68 @@
 import { useState } from "react"
-import { ExternalLink } from "lucide-react"
-import { hostOf } from "@/lib/format"
-import type { Source } from "@/types/chat"
+import { useCitation } from "@/components/chat/citation-context"
+import { SourceMeta } from "@/components/chat/SourceMeta"
+import type { NumberedSource } from "@/lib/citations"
+import { cn } from "@/lib/utils"
 
-const COLLAPSED_COUNT = 4
+const COLLAPSED_COUNT = 5
 
-/** Numbered, clickable sources the reply was based on. */
-export function SourceList({ sources }: { sources: Source[] }) {
+/** Everything the agent read for a reply. Cited sources carry the highlighter. */
+export function SourceList({ sources }: { sources: NumberedSource[] }) {
     const [expanded, setExpanded] = useState(false)
     if (sources.length === 0) return null
     const shown = expanded ? sources : sources.slice(0, COLLAPSED_COUNT)
 
     return (
-        <section className="w-full" aria-label="Sources">
-            <p className="mb-1.5 text-xs font-medium text-muted-foreground">Sources</p>
-            <ol className="grid gap-1.5 sm:grid-cols-2">
-                {shown.map((source, i) => (
-                    <li key={source.url}>
-                        <a
-                            href={source.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="group flex h-full items-start gap-2 rounded-lg border border-border bg-background px-2.5 py-2 text-xs transition-colors hover:bg-muted/60"
-                        >
-                            <span className="mt-px shrink-0 tabular-nums text-muted-foreground">{i + 1}</span>
-                            <span className="min-w-0 flex-1">
-                                <span className="line-clamp-2 font-medium text-foreground group-hover:underline">
-                                    {source.title}
-                                </span>
-                                <span className="mt-0.5 block truncate text-muted-foreground">
-                                    {source.publisher || hostOf(source.url)}
-                                    {source.published && ` · ${source.published}`}
-                                </span>
-                            </span>
-                            <ExternalLink className="mt-px h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-                        </a>
-                    </li>
+        <section aria-label="Sources">
+            <h3 className="mb-1.5 text-sm font-semibold">
+                Sources <span className="ml-0.5 font-normal text-muted-foreground">{sources.length}</span>
+            </h3>
+            <ol className="-mx-2">
+                {shown.map((source) => (
+                    <SourceItem key={source.url} source={source} />
                 ))}
             </ol>
             {sources.length > COLLAPSED_COUNT && (
                 <button
                     type="button"
                     onClick={() => setExpanded((v) => !v)}
-                    className="mt-1.5 text-xs font-medium text-muted-foreground underline-offset-2 hover:underline"
+                    aria-expanded={expanded}
+                    className="mt-1 rounded-md py-1 text-sm font-medium text-muted-foreground hover:text-foreground"
                 >
-                    {expanded ? "Show fewer" : `Show all ${sources.length}`}
+                    {expanded ? "Show fewer" : `Show ${sources.length - COLLAPSED_COUNT} more`}
                 </button>
             )}
         </section>
+    )
+}
+
+function SourceItem({ source }: { source: NumberedSource }) {
+    const { isActive, highlightProps } = useCitation(source.url)
+    return (
+        <li className="animate-rise">
+            <a
+                href={source.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                {...highlightProps}
+                className={cn(
+                    "flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors",
+                    isActive && "bg-accent",
+                )}
+            >
+                <span
+                    className={cn(
+                        "mt-px flex size-5 shrink-0 items-center justify-center rounded-[6px] text-xs font-semibold",
+                        source.cited ? "bg-highlight text-highlight-foreground" : "bg-secondary text-muted-foreground",
+                    )}
+                >
+                    {source.number}
+                </span>
+                <span className="min-w-0 flex-1">
+                    <span className="line-clamp-2 text-sm leading-snug font-medium">{source.title}</span>
+                    <SourceMeta source={source} className="mt-0.5" />
+                </span>
+            </a>
+        </li>
     )
 }

@@ -7,9 +7,14 @@
   <meta name="description" content="Stringer: what's trending, why, and where it came from. A research agent that reads live Google Trends, news and the web, and answers with sources." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <title>Stringer · what's trending, why, and where it came from</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    /* Set the theme before first paint; src/hooks/use-theme.ts keeps it in sync afterwards. */
+    (() => {
+      const stored = localStorage.getItem("stringer-theme")
+      const dark = stored ? stored === "dark" : matchMedia("(prefers-color-scheme: dark)").matches
+      document.documentElement.classList.toggle("dark", dark)
+    })()
+  </script>
 </head>
 
 <body>

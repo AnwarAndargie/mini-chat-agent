@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { LoginCredentials, RegisterCredentials, User } from "@/types/auth";
+import type { Credentials, User } from "@/types/auth";
 
 interface AuthState {
   user: User | null;
@@ -11,8 +11,8 @@ interface AuthState {
 }
 
 export interface AuthContextValue extends AuthState {
-  login: (credentials: LoginCredentials) => Promise<void>;
-  register: (credentials: RegisterCredentials) => Promise<void>;
+  login: (credentials: Credentials) => Promise<void>;
+  register: (credentials: Credentials) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
   clearSuccessMessage: () => void;

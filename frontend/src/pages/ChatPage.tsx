@@ -1,15 +1,18 @@
-import { ChatSidebar } from "@/components/chat/ChatSidebar"
 import { ChatArea } from "@/components/chat/ChatArea"
+import { ChatSidebar } from "@/components/chat/ChatSidebar"
+import { MobileHeader } from "@/components/chat/MobileHeader"
 import { ChatProvider } from "@/state/ChatContext"
 
+/** App frame: the sidebar on the canvas, and the conversation on an inset panel (full screen on phones). */
 export default function ChatPage() {
     return (
         <ChatProvider>
-            <div className="flex h-screen w-full bg-background overflow-hidden">
-                <aside className="hidden md:flex shrink-0 w-[260px] flex-col border-r border-border bg-muted/30">
-                    <ChatSidebar className="h-full min-h-0" />
+            <div className="flex h-dvh md:p-2 md:pl-0">
+                <aside className="hidden w-64 shrink-0 md:block">
+                    <ChatSidebar />
                 </aside>
-                <main className="flex-1 min-w-0 flex flex-col">
+                <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:rounded-2xl md:border">
+                    <MobileHeader />
                     <ChatArea />
                 </main>
             </div>
