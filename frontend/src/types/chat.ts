@@ -8,6 +8,12 @@ export interface Source {
     published?: string | null;
 }
 
+/** A trending search. `volume` is the least number of searches Google reports for it. */
+export interface Trend {
+    term: string;
+    volume: number | null;
+}
+
 /** A finished tool call behind an assistant reply. */
 export interface ToolCall {
     id: string;
@@ -15,6 +21,8 @@ export interface ToolCall {
     input: Record<string, unknown>;
     is_error: boolean;
     sources: Source[];
+    /** Ranked trending searches; absent on calls stored before the API returned them. */
+    trends?: Trend[];
     duration_ms?: number | null;
 }
 
