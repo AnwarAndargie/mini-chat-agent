@@ -1,69 +1,60 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Card } from "@/components/ui/card"
-import { SignInForm } from "@/components/auth/SignInForm"
-import { SignUpForm } from "@/components/auth/SignUpForm"
-import { useAuth } from "@/state/AuthContext"
+import { AuthForm, type AuthMode } from "@/components/auth/AuthForm"
+import { Brand, PRODUCT_TAGLINE } from "@/components/brand/Brand"
+import { TrendHalftone } from "@/components/brand/TrendHalftone"
+import { FullScreenLoader } from "@/components/FullScreenLoader"
+import { useAuth } from "@/state/auth-context"
+
+const COPY = {
+    signin: { title: "Sign in", prompt: "New to Stringer?", switchTo: "Create an account" },
+    signup: { title: "Create your account", prompt: "Already have an account?", switchTo: "Sign in" },
+} as const
 
 export default function AuthPage() {
-    const { isAuthenticated, isLoading, clearSuccessMessage } = useAuth()
+    const { isAuthenticated, isLoading, clearError, clearSuccessMessage } = useAuth()
     const navigate = useNavigate()
-    const [view, setView] = useState<"signin" | "signup">("signin")
+    const [mode, setMode] = useState<AuthMode>("signin")
 
-    // Redirect when auth state becomes true (after login/register or when already logged in)
+    // Also covers visitors who are already signed in.
     useEffect(() => {
-        if (!isLoading && isAuthenticated) {
-            navigate("/chat", { replace: true })
-        }
+        if (!isLoading && isAuthenticated) navigate("/chat", { replace: true })
     }, [isLoading, isAuthenticated, navigate])
 
-    if (isLoading) {
-        return (
-            <div className="flex min-h-screen w-full items-center justify-center bg-background">
-                <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-            </div>
-        )
-    }
-    if (isAuthenticated) {
-        return (
-            <div className="flex min-h-screen w-full items-center justify-center bg-background">
-                <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-            </div>
-        )
+    if (isLoading || isAuthenticated) return <FullScreenLoader />
+
+    const switchMode = () => {
+        clearError()
+        clearSuccessMessage()
+        setMode(mode === "signin" ? "signup" : "signin")
     }
 
+    const copy = COPY[mode]
     return (
-        <div className="container relative min-h-screen flex flex-col items-center justify-center lg:max-w-none lg:px-0">
-            <div className="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]">
-
-                <Card className="border-0 shadow-none">
-                    {view === "signin" ? <SignInForm /> : <SignUpForm />}
-                </Card>
-
-                <div className="text-center text-sm text-muted-foreground">
-                    {view === "signin" ? (
-                        <p>
-                            Don&apos;t have an account?{" "}
-                            <button
-                                onClick={() => { clearSuccessMessage(); setView("signup"); }}
-                                className="underline underline-offset-4 hover:text-primary font-medium"
-                            >
-                                Sign up
-                            </button>
-                        </p>
-                    ) : (
-                        <p>
-                            Already have an account?{" "}
-                            <button
-                                onClick={() => { clearSuccessMessage(); setView("signin"); }}
-                                className="underline underline-offset-4 hover:text-primary font-medium"
-                            >
-                                Sign in
-                            </button>
-                        </p>
-                    )}
+        <div className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            <main className="flex flex-col px-6 py-6 sm:px-10">
+                <Brand />
+                <div className="mx-auto flex w-full max-w-[22rem] flex-1 flex-col justify-center py-12">
+                    <h1 className="mb-7 text-[2rem] leading-tight font-bold tracking-[-0.03em]">{copy.title}</h1>
+                    <AuthForm key={mode} mode={mode} />
+                    <p className="mt-6 text-sm text-muted-foreground">
+                        {copy.prompt}{" "}
+                        <button
+                            type="button"
+                            onClick={switchMode}
+                            className="font-semibold text-foreground underline decoration-input underline-offset-4 hover:decoration-foreground"
+                        >
+                            {copy.switchTo}
+                        </button>
+                    </p>
                 </div>
-            </div>
+            </main>
+            <aside className="relative m-2 hidden overflow-hidden rounded-2xl bg-highlight text-highlight-foreground lg:block dark:bg-card dark:text-foreground">
+                <TrendHalftone className="absolute inset-x-0 bottom-0 h-[72%] w-full dark:text-highlight" />
+                <p className="relative max-w-[13ch] p-12 text-[clamp(2.75rem,5vw,4.75rem)] leading-[0.98] font-extrabold tracking-[-0.04em]">
+                    {PRODUCT_TAGLINE}
+                </p>
+            </aside>
         </div>
     )
 }

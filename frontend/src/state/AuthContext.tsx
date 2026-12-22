@@ -1,7 +1,5 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
@@ -9,26 +7,9 @@ import {
 } from "react";
 import { login as apiLogin, register as apiRegister, logout as apiLogout } from "@/api/auth";
 import { getAuthToken, getStoredUser, setAuthToken, setStoredUser } from "@/api/client";
-import type { LoginCredentials, RegisterCredentials, User } from "@/types/auth";
+import { AuthContext, type AuthContextValue } from "@/state/auth-context";
+import type { Credentials, User } from "@/types/auth";
 
-interface AuthState {
-  user: User | null;
-  token: string | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  error: string | null;
-  successMessage: string | null;
-}
-
-interface AuthContextValue extends AuthState {
-  login: (credentials: LoginCredentials) => Promise<void>;
-  register: (credentials: RegisterCredentials) => Promise<void>;
-  logout: () => Promise<void>;
-  clearError: () => void;
-  clearSuccessMessage: () => void;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -39,7 +20,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isAuthenticated = !!token && !!user;
 
-  const login = useCallback(async (credentials: LoginCredentials) => {
+  const login = useCallback(async (credentials: Credentials) => {
     setError(null);
     setSuccessMessage(null);
     try {
@@ -53,12 +34,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const register = useCallback(async (credentials: RegisterCredentials) => {
+  const register = useCallback(async (credentials: Credentials) => {
     setError(null);
     setSuccessMessage(null);
     try {
       const result = await apiRegister(credentials);
-      if ("requires_confirmation" in result && result.requires_confirmation) {
+      if ("requires_confirmation" in result) {
         setSuccessMessage(result.message);
         return;
       }
@@ -163,12 +144,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
-  return ctx;
 }

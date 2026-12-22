@@ -1,27 +1,12 @@
-"""LangChain agent tools: Tavily search, Google Trends MCP, etc."""
+"""Tool backends: Tavily web search and the Google News & Trends MCP server."""
 
-from app.services.tools.tavily import (
-    LANGCHAIN_TOOL_DESCRIPTION,
-    LANGCHAIN_TOOL_NAME,
-    is_tavily_available,
-    search_tavily,
-)
-from app.services.tools.google_trends_mcp import (
-    LANGCHAIN_TOOL_DESCRIPTION as MCP_LANGCHAIN_TOOL_DESCRIPTION,
-    LANGCHAIN_TOOL_NAME as MCP_LANGCHAIN_TOOL_NAME,
-    get_google_trends,
-    get_google_trends_async,
-    is_mcp_available,
-)
+from app.services.tools.mcp_client import McpConnection, McpToolError, get_mcp_connection
+from app.services.tools.tavily import is_tavily_available, search_tavily
 
 __all__ = [
-    "LANGCHAIN_TOOL_DESCRIPTION",
-    "LANGCHAIN_TOOL_NAME",
+    "McpConnection",
+    "McpToolError",
+    "get_mcp_connection",
     "is_tavily_available",
     "search_tavily",
-    "MCP_LANGCHAIN_TOOL_DESCRIPTION",
-    "MCP_LANGCHAIN_TOOL_NAME",
-    "get_google_trends",
-    "get_google_trends_async",
-    "is_mcp_available",
 ]

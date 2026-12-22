@@ -1,65 +1,52 @@
 """
-Chat service: orchestrates conversations, messages, and the agent.
+Chat service: runs a user turn (conversation, history, agent, saved reply) and
+reads conversations and messages.
 
-Provides a single place for send-message and history logic so the router stays thin
-and logic is reusable and testable.
+All database access goes through clients that carry the user's access token, so
+row-level security applies to every query.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-import time
-from typing import Any, Callable, Optional, TypeVar
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, TypeVar
 from uuid import UUID
 
+import anyio
 import httpx
 
-from app.services.db import Conversation, Message
-from app.services.db.supabase_client import get_supabase_client_for_user
-from app.services.agent import invoke_agent_async, stream_agent_async
+from app.core import settings
+from app.services.agent import stream_agent_async
+from app.services.db import Conversation, Message, get_db
+from app.services.turn_metrics import TurnMetrics
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-# Connection errors that may be transient (Supabase/PostgREST "Server disconnected").
-def _is_connection_error(exc: BaseException) -> bool:
-    if isinstance(exc, (httpx.RemoteProtocolError, httpx.ConnectError, httpx.ConnectTimeout)):
-        return True
-    try:
-        import httpcore
-        if isinstance(exc, httpcore.RemoteProtocolError):
-            return True
-    except ImportError:
-        pass
-    if exc.__class__.__name__ == "RemoteProtocolError" and "httpcore" in (exc.__class__.__module__ or ""):
-        return True
-    if isinstance(exc, OSError) and "disconnected" in str(exc).lower():
-        return True
-    return False
-
-
-def _with_retry_on_disconnect(fn: Callable[[], T], max_attempts: int = 2) -> T:
-    """Run fn(); on connection/disconnect errors, retry once after a short delay."""
-    last: Optional[BaseException] = None
-    for attempt in range(max_attempts):
-        try:
-            return fn()
-        except Exception as e:
-            last = e
-            if _is_connection_error(e) and attempt < max_attempts - 1:
-                logger.warning("Supabase connection error (attempt %s), retrying: %s", attempt + 1, str(e)[:200])
-                time.sleep(0.3)
-                continue
-            raise
-    assert last is not None
-    raise last
-
-# Default number of recent messages to pass to the agent for context
+# Recent messages given to the agent as context
 DEFAULT_AGENT_HISTORY_LIMIT = 20
+_STREAM_FAILED = "Something went wrong while answering. Please try again."
+_TRANSIENT_ERRORS = (httpx.RemoteProtocolError, httpx.ConnectError, httpx.ConnectTimeout)
 
 
-def _parse_uuid(value: Any) -> Optional[UUID]:
+async def _read_with_retry(read: Callable[[], Awaitable[T]], attempts: int = 2) -> T:
+    """Run a read query, retrying once on a dropped connection (PostgREST 'Server disconnected')."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return await read()
+        except _TRANSIENT_ERRORS as e:
+            if attempt == attempts:
+                raise
+            logger.warning("Supabase connection error (attempt %d), retrying: %s", attempt, str(e)[:200])
+            await asyncio.sleep(0.3)
+    raise AssertionError("unreachable")
+
+
+def _parse_uuid(value: Any) -> UUID | None:
     """Parse a string or UUID to UUID; return None if invalid."""
     if value is None:
         return None
@@ -71,31 +58,52 @@ def _parse_uuid(value: Any) -> Optional[UUID]:
         return None
 
 
-async def send_message(
-    user_id: UUID,
-    content: str,
-    conversation_id: Optional[UUID] = None,
-    access_token: Optional[str] = None,
-) -> dict[str, Any]:
+# Agent-internal tool_end fields: kept out of the client stream and the database.
+_INTERNAL_TOOL_FIELDS = frozenset({"output"})
+
+
+def _public_tool_end(event: dict[str, Any]) -> dict[str, Any]:
+    """The tool_end event as the client sees it."""
+    return {k: v for k, v in event.items() if k not in _INTERNAL_TOOL_FIELDS}
+
+
+def _tool_call_record(event: dict[str, Any]) -> dict[str, Any]:
+    """A finished tool call as stored in messages.tool_calls (the public tool_end event without its type)."""
+    return {k: v for k, v in _public_tool_end(event).items() if k != "type"}
+
+
+def _assistant_metadata(tool_calls: list[dict[str, Any]], metrics: dict[str, Any]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {"metrics": metrics}
+    tools_used = list(dict.fromkeys(call["tool"] for call in tool_calls))
+    if tools_used:
+        metadata["tools_used"] = tools_used
+    return metadata
+
+
+def _conversation_title(first_message: str) -> str:
+    return first_message[:200] + ("..." if len(first_message) > 200 else "")
+
+
+@dataclass
+class _Turn:
+    """One user turn: where it is stored and what the agent is given."""
+
+    conversations: Conversation
+    messages: Message
+    user_id: UUID
+    conversation_id: UUID
+    conversation_created: bool
+    content: str
+    history: list[dict[str, Any]]
+
+
+async def _start_turn(user_id: Any, content: str, conversation_id: UUID | None, access_token: str | None) -> _Turn:
     """
-    Process a user message: create or use a conversation, persist the user message,
-    run the agent with history, persist the assistant reply, and optionally set
-    conversation title from the first message. Uses access_token for RLS.
-
-    Args:
-        user_id: Authenticated user's UUID.
-        content: User message text (non-empty, stripped).
-        conversation_id: Existing conversation to reply in, or None to create one.
-        access_token: Supabase access token (required so RLS sees auth.uid()).
-
-    Returns:
-        Dict with:
-          - conversation_id: UUID
-          - message: dict with id, conversation_id, role, content, timestamp
-          - conversation_created: bool (true if a new conversation was created)
+    Validate the request, find or create the conversation, load the agent's history
+    and save the user's message.
 
     Raises:
-        ValueError: If conversation_id is given but not found or not owned by user.
+        ValueError: missing token or content, or a conversation that is not the user's.
     """
     if not access_token:
         raise ValueError("Access token is required for RLS")
@@ -104,238 +112,202 @@ async def send_message(
     if not content:
         raise ValueError("Message content is required")
 
-    client = get_supabase_client_for_user(access_token)
-    conv_repo = Conversation(client=client)
-    msg_repo = Message(client=client)
+    db = get_db(access_token)
+    conv_repo, msg_repo = Conversation(db), Message(db)
 
     if conversation_id is not None:
-        conv = conv_repo.get_by_id(conversation_id, user_id)
+        conv = await conv_repo.get_by_id(conversation_id, user_id)
         if not conv:
             raise ValueError("Conversation not found or access denied")
-        conv_id = UUID(conv["id"])
-        conversation_created = False
+        conv_id, created = UUID(conv["id"]), False
     else:
-        new_conv = conv_repo.create(user_id, title=None)
+        new_conv = await conv_repo.create(user_id, title=None)
         if not new_conv:
             raise ValueError("Failed to create conversation")
-        conv_id = UUID(new_conv["id"])
-        conversation_created = True
+        conv_id, created = UUID(new_conv["id"]), True
 
-    # Persist user message
-    user_msg = msg_repo.create(
-        conversation_id=conv_id,
-        user_id=user_id,
-        role="user",
-        content=content,
+    # Prior turns, loaded before this message is saved so the current question
+    # reaches the agent once (as its input), not twice.
+    history = (
+        []
+        if created
+        else await msg_repo.get_conversation_history_for_agent(
+            conversation_id=conv_id, user_id=user_id, max_messages=DEFAULT_AGENT_HISTORY_LIMIT
+        )
     )
-    if not user_msg:
+
+    if not await msg_repo.create(conversation_id=conv_id, user_id=user_id, role="user", content=content):
         raise ValueError("Failed to save user message")
+    return _Turn(conv_repo, msg_repo, user_id, conv_id, created, content, history)
 
-    # Load recent history for agent (oldest first)
-    history = msg_repo.get_conversation_history_for_agent(
-        conversation_id=conv_id,
-        user_id=user_id,
-        max_messages=DEFAULT_AGENT_HISTORY_LIMIT,
-    )
 
-    # Run agent (async)
-    assistant_content = await invoke_agent_async(content, history)
-
-    # Persist assistant message
-    assistant_msg = msg_repo.create(
-        conversation_id=conv_id,
-        user_id=user_id,
+async def _save_reply(
+    turn: _Turn,
+    text: str,
+    tool_calls: list[dict[str, Any]],
+    metrics: dict[str, Any],
+    *,
+    interrupted: bool = False,
+) -> dict[str, Any] | None:
+    """Save the assistant's reply (and title a new conversation); None if the reply could not be saved."""
+    metadata = _assistant_metadata(tool_calls, metrics)
+    if interrupted:
+        metadata["interrupted"] = True
+    message = await turn.messages.create(
+        conversation_id=turn.conversation_id,
+        user_id=turn.user_id,
         role="assistant",
-        content=assistant_content,
+        content=text or ("(Stopped)" if interrupted else "(No response)"),
+        tool_calls=tool_calls or None,
+        metadata=metadata,
     )
-    if not assistant_msg:
-        logger.error("Failed to save assistant message for conversation %s", conv_id)
-        raise ValueError("Failed to save assistant reply")
-
-    # Optionally set conversation title from first user message (when new conversation)
-    if conversation_created:
-        title = content[:200] + ("..." if len(content) > 200 else "")
-        conv_repo.update(conv_id, user_id, title=title)
-
-    return {
-        "conversation_id": conv_id,
-        "message": assistant_msg,
-        "conversation_created": conversation_created,
-    }
+    if not message:
+        logger.error("Failed to save assistant message for conversation %s", turn.conversation_id)
+    if turn.conversation_created:
+        await turn.conversations.update(turn.conversation_id, turn.user_id, title=_conversation_title(turn.content))
+    return message
 
 
 async def send_message_stream(
     user_id: UUID,
     content: str,
-    conversation_id: Optional[UUID] = None,
-    access_token: Optional[str] = None,
-):
+    conversation_id: UUID | None = None,
+    access_token: str | None = None,
+) -> AsyncIterator[dict[str, Any]]:
     """
-    Same as send_message but streams the assistant reply chunk-by-chunk.
-    Yields dicts: {"type": "chunk", "content": "..."} then {"type": "done", "conversation_id", "message_id", "message"}.
+    Run one user turn, streaming the reply.
+
+    Yields a `start` event with the conversation id, then `chunk` (answer text),
+    `tool_start` and `tool_end` events as the agent produces them, then one `done`
+    event with the saved message and the turn's metrics. Uses access_token so RLS
+    sees the user.
+
+    If the client goes away mid-answer (the stream is closed or cancelled, as when
+    the user presses Stop), the agent stops and the partial answer is saved,
+    marked as interrupted.
+
+    Raises:
+        ValueError: before anything is yielded, for a missing token or content, or a
+            conversation that is not the user's.
     """
-    if not access_token:
-        raise ValueError("Access token is required for RLS")
-    user_id = _parse_uuid(user_id) or user_id
-    content = (content or "").strip()
-    if not content:
-        raise ValueError("Message content is required")
+    turn = await _start_turn(user_id, content, conversation_id, access_token)
+    metrics = TurnMetrics(provider=settings.llm_provider)
+    parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    finished = False
 
-    client = get_supabase_client_for_user(access_token)
-    conv_repo = Conversation(client=client)
-    msg_repo = Message(client=client)
-
-    if conversation_id is not None:
-        conv = conv_repo.get_by_id(conversation_id, user_id)
-        if not conv:
-            raise ValueError("Conversation not found or access denied")
-        conv_id = UUID(conv["id"])
-        conversation_created = False
-    else:
-        new_conv = conv_repo.create(user_id, title=None)
-        if not new_conv:
-            raise ValueError("Failed to create conversation")
-        conv_id = UUID(new_conv["id"])
-        conversation_created = True
-
-    user_msg = msg_repo.create(
-        conversation_id=conv_id,
-        user_id=user_id,
-        role="user",
-        content=content,
-    )
-    if not user_msg:
-        raise ValueError("Failed to save user message")
-
-    history = msg_repo.get_conversation_history_for_agent(
-        conversation_id=conv_id,
-        user_id=user_id,
-        max_messages=DEFAULT_AGENT_HISTORY_LIMIT,
-    )
-
-    full_content_parts: list[str] = []
-    tools_used: list[str] = []
     try:
-        async for event in stream_agent_async(content, history):
-            if event["type"] == "token":
-                text = event["content"]
-                if text:
-                    full_content_parts.append(text)
-                    yield {"type": "chunk", "content": text}
-            elif event["type"] == "tool_start":
-                tool_name = event.get("tool") or ""
-                if tool_name and tool_name not in tools_used:
-                    tools_used.append(tool_name)
-                yield {"type": "tool_start", "tool": event["tool"]}
-    except Exception as e:
-        logger.exception("Stream failed: %s", e)
-        full_content_parts = ["Something went wrong while answering. Please try again."]
-        yield {"type": "chunk", "content": full_content_parts[-1]}
+        # Sent first, so a client that stops a new conversation early still knows where it lives.
+        yield {
+            "type": "start",
+            "conversation_id": str(turn.conversation_id),
+            "conversation_created": turn.conversation_created,
+        }
+        try:
+            async for event in stream_agent_async(turn.content, turn.history):
+                metrics.observe(event)
+                kind = event["type"]
+                if kind == "token" and event["content"]:
+                    parts.append(event["content"])
+                    yield {"type": "chunk", "content": event["content"]}
+                elif kind == "tool_start":
+                    yield event
+                elif kind == "tool_end":
+                    tool_calls.append(_tool_call_record(event))
+                    yield _public_tool_end(event)
+        except Exception:
+            logger.exception("Agent stream failed")
+            parts = [_STREAM_FAILED]
+            yield {"type": "chunk", "content": _STREAM_FAILED}
+        finished = True
+    finally:
+        if not finished:
+            # The client disconnected. Save what was written so far; the shield lets
+            # the save finish although the request's task is being cancelled.
+            summary = metrics.summary()
+            logger.info("turn interrupted", extra={"conversation_id": str(turn.conversation_id), **summary})
+            with anyio.CancelScope(shield=True):
+                await _save_reply(turn, "".join(parts).strip(), tool_calls, summary, interrupted=True)
 
-    assistant_content = "".join(full_content_parts).strip()
-    metadata: dict[str, Any] = {}
-    if tools_used:
-        metadata["tools_used"] = tools_used
-    assistant_msg = msg_repo.create(
-        conversation_id=conv_id,
-        user_id=user_id,
-        role="assistant",
-        content=assistant_content or "(No response)",
-        metadata=metadata if metadata else None,
-    )
-    if conversation_created:
-        title = content[:200] + ("..." if len(content) > 200 else "")
-        conv_repo.update(conv_id, user_id, title=title)
-
-    # Include tools_used in message for frontend (and ensure it's on the returned object)
-    if assistant_msg and tools_used:
-        assistant_msg = dict(assistant_msg)
-        if assistant_msg.get("metadata") is None:
-            assistant_msg["metadata"] = {}
-        assistant_msg["metadata"] = dict(assistant_msg["metadata"])
-        assistant_msg["metadata"]["tools_used"] = tools_used
-
+    summary = metrics.summary()
+    logger.info("turn complete", extra={"conversation_id": str(turn.conversation_id), **summary})
+    message = await _save_reply(turn, "".join(parts).strip(), tool_calls, summary)
     yield {
         "type": "done",
-        "conversation_id": str(conv_id),
-        "message_id": str(assistant_msg["id"]) if assistant_msg else None,
-        "message": assistant_msg,
+        "conversation_id": str(turn.conversation_id),
+        "conversation_created": turn.conversation_created,
+        "message_id": str(message["id"]) if message else None,
+        "message": message,
+        "metrics": summary,
     }
 
 
-def list_conversations(
+async def send_message(
+    user_id: UUID,
+    content: str,
+    conversation_id: UUID | None = None,
+    access_token: str | None = None,
+) -> dict[str, Any]:
+    """
+    Run one user turn and return the saved reply (the non-streaming form of send_message_stream).
+
+    Returns:
+        {"conversation_id": UUID, "message": saved assistant message,
+         "conversation_created": bool, "metrics": turn metrics}
+
+    Raises:
+        ValueError: as send_message_stream, or if the reply could not be saved.
+    """
+    done: dict[str, Any] = {}
+    async for event in send_message_stream(user_id, content, conversation_id, access_token):
+        if event["type"] == "done":
+            done = event
+    if not done.get("message"):
+        raise ValueError("Failed to save assistant reply")
+    return {
+        "conversation_id": UUID(done["conversation_id"]),
+        "message": done["message"],
+        "conversation_created": done["conversation_created"],
+        "metrics": done["metrics"],
+    }
+
+
+async def list_conversations(
     user_id: UUID,
     limit: int = 50,
     offset: int = 0,
-    access_token: Optional[str] = None,
+    access_token: str | None = None,
 ) -> list[dict[str, Any]]:
-    """
-    List conversations for a user, newest first. Uses access_token for RLS.
-
-    Args:
-        user_id: Authenticated user's UUID.
-        limit: Max number of conversations to return.
-        offset: Number to skip (for pagination).
-        access_token: Supabase access token (required so RLS sees auth.uid()).
-
-    Returns:
-        List of conversation dicts (id, title, created_at, updated_at, etc.).
-    """
+    """The user's conversations, newest first."""
     if not access_token:
         raise ValueError("Access token is required for RLS")
     user_id = _parse_uuid(user_id) or user_id
-    client = get_supabase_client_for_user(access_token)
-
-    def _fetch() -> list[dict[str, Any]]:
-        return Conversation(client=client).get_by_user_id(user_id, limit=limit, offset=offset)
-
-    return _with_retry_on_disconnect(_fetch)
+    repo = Conversation(get_db(access_token))
+    return await _read_with_retry(lambda: repo.get_by_user_id(user_id, limit=limit, offset=offset))
 
 
-def get_messages(
+async def get_messages(
     conversation_id: UUID,
     user_id: UUID,
     limit: int = 100,
     offset: int = 0,
-    access_token: Optional[str] = None,
-) -> tuple[Optional[dict], list[dict[str, Any]]]:
+    access_token: str | None = None,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """
-    Get messages for a conversation. Ensures the conversation belongs to the user. Uses access_token for RLS.
+    A conversation and its messages, oldest first.
 
-    Args:
-        conversation_id: Conversation UUID.
-        user_id: Authenticated user's UUID.
-        limit: Max messages to return.
-        offset: Number to skip (for pagination).
-        access_token: Supabase access token (required so RLS sees auth.uid()).
-
-    Returns:
-        (conversation_dict_or_None, list_of_messages).
-        If the conversation is not found or not owned by user, first element is None
-        and the list is empty.
+    Returns (None, []) when the conversation does not exist or is not the user's.
     """
     if not access_token:
         raise ValueError("Access token is required for RLS")
     user_id = _parse_uuid(user_id) or user_id
     conv_id = _parse_uuid(conversation_id) or conversation_id
-    client = get_supabase_client_for_user(access_token)
-    conv_repo = Conversation(client=client)
-    msg_repo = Message(client=client)
+    db = get_db(access_token)
 
-    def _fetch_conv() -> Optional[dict]:
-        return conv_repo.get_by_id(conv_id, user_id)
-
-    conv = _with_retry_on_disconnect(_fetch_conv)
+    conv = await _read_with_retry(lambda: Conversation(db).get_by_id(conv_id, user_id))
     if not conv:
         return None, []
-
-    def _fetch_messages() -> list[dict[str, Any]]:
-        return msg_repo.get_by_conversation_id(
-            conversation_id=conv_id,
-            user_id=user_id,
-            limit=limit,
-            offset=offset,
-        )
-
-    messages = _with_retry_on_disconnect(_fetch_messages)
+    messages = await _read_with_retry(
+        lambda: Message(db).get_by_conversation_id(conversation_id=conv_id, user_id=user_id, limit=limit, offset=offset)
+    )
     return conv, messages

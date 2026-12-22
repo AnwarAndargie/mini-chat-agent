@@ -1,129 +1,75 @@
-"""Authentication router"""
+"""Authentication routes: register, login, logout and the current user."""
 
 import time
-from fastapi import APIRouter, HTTPException, status, Depends
+
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
-from app.schemas.auth import RegisterRequest, LoginRequest, AuthResponse
-from app.utils.supabase_auth import signup_user, signin_user, signout_user, AuthRateLimitError
-from app.middleware import get_current_user
+
+from app.core.auth import AuthenticatedUser
+from app.dependencies import get_current_user
+from app.schemas.auth import AuthResponse, LoginRequest, RegisterRequest
+from app.services import auth_service
+from app.services.auth_service import AuthError, AuthRateLimitError, Session
 
 router = APIRouter()
 
+DEFAULT_EXPIRES_IN_SECONDS = 3600
 
-def _expires_in_seconds(expires_at: float | None) -> int:
-    """Compute expires_in (seconds until expiry) from Supabase session expires_at (Unix timestamp)."""
-    if expires_at is None:
-        return 86400  # 24h default
-    now = time.time()
-    return max(0, int(expires_at - now))
+
+def _auth_response(session: Session) -> AuthResponse:
+    expires_in = (
+        max(0, int(session.expires_at - time.time())) if session.expires_at is not None else DEFAULT_EXPIRES_IN_SECONDS
+    )
+    return AuthResponse(
+        access_token=session.access_token,
+        token_type="bearer",
+        user_id=session.user_id,
+        email=session.email,
+        expires_in=expires_in,
+    )
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(request: RegisterRequest):
     """
-    Register a new user. Returns Supabase access token when email confirmation
-    is disabled; when confirmation is enabled, returns requires_confirmation
-    and a message to check email.
+    Register a new user. Returns an access token when email confirmation is
+    disabled; otherwise `requires_confirmation` and a message to check email.
     """
     try:
-        user_data, error = signup_user(request.email, request.password)
+        session = await auth_service.sign_up(request.email, request.password)
     except AuthRateLimitError as e:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=str(e),
-        ) from e
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e)) from e
+    except AuthError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
-    if error:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=error,
-        )
-
-    if user_data.get("requires_confirmation"):
+    if session is None:
         return JSONResponse(
             status_code=status.HTTP_201_CREATED,
-            content={
-                "requires_confirmation": True,
-                "message": "Check your email to confirm your account.",
-            },
+            content={"requires_confirmation": True, "message": "Check your email to confirm your account."},
         )
-
-    return AuthResponse(
-        access_token=user_data["access_token"],
-        token_type="bearer",
-        user_id=user_data["id"],
-        email=user_data["email"],
-        expires_in=_expires_in_seconds(user_data.get("expires_at")),
-    )
+    return _auth_response(session)
 
 
 @router.post("/login", response_model=AuthResponse)
 async def login(request: LoginRequest):
-    """
-    Login user. Returns Supabase access token so the client can use it for API auth
-    and so RLS applies correctly on the backend.
-    """
+    """Sign in and return a Supabase access token, used as the API's bearer token."""
     try:
-        auth_data, error = signin_user(request.email, request.password)
+        session = await auth_service.sign_in(request.email, request.password)
     except AuthRateLimitError as e:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=str(e),
-        ) from e
-
-    if error or not auth_data:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=error or "Invalid credentials"
-        )
-
-    user = auth_data["user"]
-    return AuthResponse(
-        access_token=auth_data["access_token"],
-        token_type="bearer",
-        user_id=user["id"],
-        email=user["email"],
-        expires_in=_expires_in_seconds(auth_data.get("expires_at")),
-    )
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e)) from e
+    except AuthError as e:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(e)) from e
+    return _auth_response(session)
 
 
-@router.post("/logout", status_code=status.HTTP_200_OK)
-async def logout(user: dict = Depends(get_current_user)):
-    """
-    Logout user (invalidate session)
-    
-    Args:
-        user: Current authenticated user from middleware
-        
-    Returns:
-        Success message
-        
-    Raises:
-        HTTPException: If user is not authenticated
-    """
-    token = user.get("token", "")
-    
-    if token:
-        signout_user(token)
-    
-    return {
-        "message": "Successfully logged out",
-        "status": "success"
-    }
+@router.post("/logout")
+async def logout(user: AuthenticatedUser = Depends(get_current_user)):
+    """End the current session."""
+    await auth_service.sign_out(user.token)
+    return {"message": "Successfully logged out", "status": "success"}
 
 
-@router.get("/me", response_model=dict)
-async def get_current_user_info(user: dict = Depends(get_current_user)):
-    """
-    Get current authenticated user information
-    
-    Args:
-        user: Current authenticated user from middleware
-        
-    Returns:
-        User information dictionary
-    """
-    return {
-        "user_id": str(user["user_id"]),
-        "email": user["email"]
-    }
+@router.get("/me")
+async def get_current_user_info(user: AuthenticatedUser = Depends(get_current_user)):
+    """The authenticated user's id and email."""
+    return {"user_id": str(user.id), "email": user.email}

@@ -1,5 +1,5 @@
 import { apiRequest, getApiUrl, getAuthToken, setAuthToken, setStoredUser } from "@/api/client";
-import type { LoginCredentials, RegisterCredentials, TokenResponse, User } from "@/types/auth";
+import type { Credentials, TokenResponse, User } from "@/types/auth";
 
 /** Backend returns flat shape; we normalize to TokenResponse with nested user */
 interface AuthApiResponse {
@@ -29,7 +29,7 @@ function normalizeAuthResponse(data: AuthApiResponse): TokenResponse {
   };
 }
 
-export async function login(credentials: LoginCredentials): Promise<TokenResponse> {
+export async function login(credentials: Credentials): Promise<TokenResponse> {
   const data = await apiRequest<AuthApiResponse>("/auth/login", {
     method: "POST",
     body: JSON.stringify(credentials),
@@ -43,13 +43,10 @@ export async function login(credentials: LoginCredentials): Promise<TokenRespons
 
 export type RegisterResult = TokenResponse | RequiresConfirmationResponse;
 
-export async function register(credentials: RegisterCredentials): Promise<RegisterResult> {
+export async function register(credentials: Credentials): Promise<RegisterResult> {
   const data = await apiRequest<AuthApiResponse | RequiresConfirmationResponse>("/auth/register", {
     method: "POST",
-    body: JSON.stringify({
-      email: credentials.email,
-      password: credentials.password,
-    }),
+    body: JSON.stringify(credentials),
     skipAuth: true,
   });
 

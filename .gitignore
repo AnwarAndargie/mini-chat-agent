@@ -8,13 +8,13 @@ frontend/dist/
 __pycache__/
 *.py[cod]
 
-# Docker
-*.dockerignore
-Dockerfile
-
 # Environment variables (keep .env.example for setup instructions)
 .env
 .env.*
 !.env.example
 !backend/.env.example
 !frontend/.env.example
+
+# Demo recording intermediates (the GIF is committed)
+docs/demo/*.webm
+docs/demo/.raw/

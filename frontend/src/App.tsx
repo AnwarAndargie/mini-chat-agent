@@ -1,13 +1,12 @@
 import { Outlet } from "react-router-dom";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useTheme } from "@/hooks/use-theme";
 
-/**
- * Root application shell.
- * Layouts (Auth, App shell) will wrap pages via nested routes in Task 2.
- */
+/** Root of every page: applies the theme and provides tooltips. */
 export default function App() {
+    useTheme();
     return (
-        <TooltipProvider>
+        <TooltipProvider delayDuration={150}>
             <Outlet />
         </TooltipProvider>
     );

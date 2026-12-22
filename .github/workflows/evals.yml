@@ -1,0 +1,85 @@
+name: Agent evals
+
+# Runs real agent turns, so it costs model and API calls: manual only.
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: LLM provider
+        type: choice
+        options: [anthropic, gemini]
+        default: anthropic
+      category:
+        description: Only this case category (empty for all)
+        type: string
+        default: ""
+      judge:
+        description: Grade grounding with the LLM judge (needs ANTHROPIC_API_KEY)
+        type: boolean
+        default: false
+      fail_under:
+        description: Fail the run below this pass rate (0-1)
+        type: string
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evals
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    name: Evals (${{ inputs.provider }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      LLM_PROVIDER: ${{ inputs.provider }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      MCP_URL: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the News & Trends MCP server
+        working-directory: google-news-trends-mcp
+        run: |
+          docker build -t news-trends-mcp .
+          docker run -d --name mcp -p 8080:8080 news-trends-mcp
+          for _ in $(seq 30); do curl -fs http://127.0.0.1:8080/healthz && exit 0; sleep 2; done
+          docker logs mcp; exit 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+
+      - name: Run evals
+        env:
+          CATEGORY: ${{ inputs.category }}
+          JUDGE: ${{ inputs.judge }}
+          FAIL_UNDER: ${{ inputs.fail_under }}
+        run: |
+          mkdir -p evals/reports
+          args=(--out evals/reports/report.json --markdown evals/reports/report.md --fail-under "$FAIL_UNDER")
+          [ -n "$CATEGORY" ] && args+=(--category "$CATEGORY")
+          [ "$JUDGE" = "true" ] && args+=(--judge)
+          python -m evals.run "${args[@]}"
+
+      - name: Job summary
+        if: always()
+        run: cat evals/reports/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report-${{ inputs.provider }}
+          path: backend/evals/reports/
+          if-no-files-found: ignore

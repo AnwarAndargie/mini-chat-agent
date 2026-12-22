@@ -9,10 +9,9 @@ keywords = ["google", "news", "rss", "trends", "mcp", "fastmcp", "llm", "nlp"]
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
-    "asyncio>=3.4.3",
     "click>=8.2.1",
     "cloudscraper>=1.2.71",
-    "fastmcp>=2.9.2",
+    "fastmcp>=2.9.2,<3",
     "gnews>=0.4.1",
     "googlenewsdecoder>=0.1.7",
     "lxml[html-clean]>=6.0.0",
@@ -55,3 +54,9 @@ line-length = 120
 
 [tool.ruff]
 line-length = 120
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]

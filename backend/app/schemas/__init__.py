@@ -1,11 +1,11 @@
 """Pydantic schemas for API requests and responses"""
 
 from app.schemas.auth import (
-    RegisterRequest,
-    LoginRequest,
     AuthResponse,
-    UserInfo,
+    LoginRequest,
+    RegisterRequest,
     TokenData,
+    UserInfo,
 )
 
 __all__ = [

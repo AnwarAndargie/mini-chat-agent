@@ -1,70 +1,25 @@
 /**
- * Chat state management via React Context.
+ * Chat state: the conversation list, the active conversation's messages, and
+ * the reply being streamed (its text and live tool activity).
  *
- * Provides:
- *  - conversation list (sidebar)
- *  - active conversation & its messages
- *  - send message with streaming
- *  - new chat / select chat
+ * Stopping a reply keeps what was written so far, as the server does: the
+ * partial answer stays in the thread, marked as stopped.
  */
 
-import {
-    createContext,
-    useCallback,
-    useContext,
-    useEffect,
-    useMemo,
-    useRef,
-    useState,
-    type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import {
     getMessages as apiGetMessages,
     listConversations as apiListConversations,
     streamMessage,
 } from "@/api/chat";
-import type { Conversation, Message } from "@/types/chat";
-import { useAuth } from "@/state/AuthContext";
-import { useNavigate, useParams } from "react-router-dom";
+import type { Conversation, Message, ToolActivity, ToolCall } from "@/types/chat";
+import { useAuth } from "@/state/auth-context";
+import { ChatContext, type ChatContextValue } from "@/state/chat-context";
 
-/* ── Context shape ───────────────────────────────────────── */
-
-interface ChatContextValue {
-    /** Sidebar conversation list (newest first). */
-    conversations: Conversation[];
-    /** Whether the conversation list is loading. */
-    conversationsLoading: boolean;
-    /** The currently active conversation ID, or null for a new chat. */
-    activeConversationId: string | null;
-    /** Messages for the active conversation. */
-    messages: Message[];
-    /** Whether messages are loading for the active conversation. */
-    messagesLoading: boolean;
-    /** Whether the assistant is currently streaming a reply. */
-    isStreaming: boolean;
-    /** The in-progress assistant text while streaming. */
-    streamingContent: string;
-    /** Current tool activity status (e.g. "Searching web..."), or null. */
-    toolStatus: string | null;
-    /** Error from the last operation. */
-    error: string | null;
-    /** Start a brand-new conversation (clears active). */
-    startNewChat: () => void;
-    /** Select an existing conversation. */
-    selectConversation: (id: string) => void;
-    /** Send a user message (with streaming reply). */
-    sendMessage: (text: string) => Promise<void>;
-    /** Stop the current stream (if any). */
-    stopStreaming: () => void;
-    /** Clear the current error. */
-    clearError: () => void;
-    /** Refresh the conversation list. */
-    refreshConversations: () => Promise<void>;
+function finishedCalls(activity: ToolActivity[]): ToolCall[] {
+    return activity.flatMap((a) => (a.call ? [a.call] : []));
 }
-
-const ChatContext = createContext<ChatContextValue | null>(null);
-
-/* ── Provider ────────────────────────────────────────────── */
 
 export function ChatProvider({ children }: { children: ReactNode }) {
     const { isAuthenticated } = useAuth();
@@ -80,34 +35,47 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const [messages, setMessages] = useState<Message[]>([]);
     const [messagesLoading, setMessagesLoading] = useState(false);
 
-    /* Streaming state */
+    /* The reply being streamed. Refs mirror the state so stop() reads the latest values. */
     const [isStreaming, setIsStreaming] = useState(false);
     const [streamingContent, setStreamingContent] = useState("");
-    const [toolStatus, setToolStatus] = useState<string | null>(null);
+    const [toolActivity, setToolActivity] = useState<ToolActivity[]>([]);
+    const streamTextRef = useRef("");
+    const toolActivityRef = useRef<ToolActivity[]>([]);
+    const streamConversationRef = useRef<string | null>(null);
     const abortRef = useRef<AbortController | null>(null);
-    const toolsUsedInStreamRef = useRef<string[]>([]);
-    const summarizingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const hasShownSummarizingRef = useRef(false);
+    /* A conversation whose messages are already in state (a stopped new chat): don't refetch it. */
+    const skipLoadRef = useRef<string | null>(null);
 
     /* Errors */
     const [error, setError] = useState<string | null>(null);
     const clearError = useCallback(() => setError(null), []);
 
-    /* ── Sync URL with active conversation ─────────────────── */
+    const updateToolActivity = useCallback((update: (prev: ToolActivity[]) => ToolActivity[]) => {
+        toolActivityRef.current = update(toolActivityRef.current);
+        setToolActivity(toolActivityRef.current);
+    }, []);
 
-    // When URL params change, update state
+    const resetStream = useCallback(() => {
+        streamTextRef.current = "";
+        toolActivityRef.current = [];
+        streamConversationRef.current = null;
+        setStreamingContent("");
+        setToolActivity([]);
+        setIsStreaming(false);
+    }, []);
+
+    /* ── Sync the URL and the active conversation ──────────── */
+
     useEffect(() => {
         if (urlConversationId && urlConversationId !== activeConversationId) {
-            // Only switch if different (and validated by auth/list, but we trust URL for now)
             setActiveConversationId(urlConversationId);
         } else if (!urlConversationId && activeConversationId) {
-            // URL cleared -> clear active
             setActiveConversationId(null);
             setMessages([]);
         }
     }, [urlConversationId, activeConversationId]);
 
-    /* ── Refresh conversation list ─────────────────────────── */
+    /* ── Conversation list ─────────────────────────────────── */
 
     const refreshConversations = useCallback(async () => {
         setConversationsLoading(true);
@@ -121,7 +89,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
     }, []);
 
-    /* Fetch conversations on mount (when authenticated) */
     useEffect(() => {
         if (isAuthenticated) {
             refreshConversations();
@@ -132,7 +99,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
     }, [isAuthenticated, refreshConversations]);
 
-    /* ── Load messages when active conversation changes ────── */
+    /* ── Messages of the active conversation ───────────────── */
 
     useEffect(() => {
         if (!activeConversationId) {
@@ -140,229 +107,195 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             setMessagesLoading(false);
             return;
         }
+        if (skipLoadRef.current === activeConversationId) {
+            skipLoadRef.current = null;
+            return;
+        }
 
         let cancelled = false;
-
-        async function load() {
-            setMessagesLoading(true);
-            try {
-                const data = await apiGetMessages(activeConversationId!);
-                if (!cancelled) {
-                    const normalized = data.messages.map((m) => ({
-                        ...m,
-                        toolsUsed: (m as Message & { tools_used?: string[] }).tools_used ?? m.toolsUsed,
-                    }));
-                    setMessages(normalized);
-                }
-            } catch (err) {
-                if (!cancelled) setError((err as Error).message || "Failed to load messages");
-            } finally {
+        setMessagesLoading(true);
+        apiGetMessages(activeConversationId)
+            .then((data) => {
+                if (!cancelled) setMessages(data.messages);
+            })
+            .catch((err: Error) => {
+                if (!cancelled) setError(err.message || "Failed to load messages");
+            })
+            .finally(() => {
                 if (!cancelled) setMessagesLoading(false);
-            }
-        }
-
-        load();
-        return () => { cancelled = true; };
+            });
+        return () => {
+            cancelled = true;
+        };
     }, [activeConversationId]);
 
-    /* ── Start a new chat ──────────────────────────────────── */
+    /* ── Navigation ────────────────────────────────────────── */
 
     const startNewChat = useCallback(() => {
-        // Cancel any in-flight stream
         abortRef.current?.abort();
+        resetStream();
         setActiveConversationId(null);
         setMessages([]);
-        setStreamingContent("");
-        setToolStatus(null);
-        setIsStreaming(false);
         setError(null);
         navigate("/chat");
-    }, [navigate]);
+    }, [navigate, resetStream]);
 
-    /* ── Select existing conversation ──────────────────────── */
+    const selectConversation = useCallback(
+        (id: string) => {
+            if (id === activeConversationId) return;
+            abortRef.current?.abort();
+            resetStream();
+            setError(null);
+            navigate(`/chat/${id}`);
+        },
+        [activeConversationId, navigate, resetStream],
+    );
 
-    const selectConversation = useCallback((id: string) => {
-        if (id === activeConversationId) return;
-        abortRef.current?.abort();
-        setStreamingContent("");
-        setToolStatus(null);
-        setIsStreaming(false);
-        setError(null);
-        navigate(`/chat/${id}`);
-    }, [activeConversationId, navigate]);
+    /* ── Stop: keep the partial answer ─────────────────────── */
 
     const stopStreaming = useCallback(() => {
-        abortRef.current?.abort();
-        setStreamingContent("");
-        setToolStatus(null);
-        setIsStreaming(false);
-    }, []);
+        if (!abortRef.current) return;
+        abortRef.current.abort();
+        abortRef.current = null;
 
-    /* ── Send message with streaming ───────────────────────── */
-
-    const sendMsg = useCallback(async (text: string) => {
-        const trimmed = text.trim();
-        if (!trimmed) return;
-
-        setError(null);
-
-        // Optimistically add user message
-        const optimisticUserMsg: Message = {
-            id: `temp-${Date.now()}`,
-            conversation_id: activeConversationId ?? "",
-            role: "user",
-            content: trimmed,
+        const conversationId = streamConversationRef.current;
+        const partial: Message = {
+            id: `stopped-${Date.now()}`,
+            conversation_id: conversationId ?? "",
+            role: "assistant",
+            content: streamTextRef.current,
             timestamp: new Date().toISOString(),
+            tool_calls: finishedCalls(toolActivityRef.current),
+            interrupted: true,
         };
-        setMessages((prev) => [...prev, optimisticUserMsg]);
+        setMessages((prev) => [...prev, partial]);
+        resetStream();
 
-        // Start streaming
-        setIsStreaming(true);
-        setStreamingContent("");
-        setToolStatus(null);
-        toolsUsedInStreamRef.current = [];
-        hasShownSummarizingRef.current = false;
-        if (summarizingTimeoutRef.current) {
-            clearTimeout(summarizingTimeoutRef.current);
-            summarizingTimeoutRef.current = null;
+        // A new conversation was created server-side: show it in the URL and sidebar
+        // without refetching (the server may still be saving the partial answer).
+        // (The URL effect makes it the active conversation.)
+        if (conversationId && conversationId !== activeConversationId) {
+            skipLoadRef.current = conversationId;
+            navigate(`/chat/${conversationId}`, { replace: true });
         }
+        refreshConversations();
+    }, [activeConversationId, navigate, refreshConversations, resetStream]);
 
-        const controller = new AbortController();
-        abortRef.current = controller;
+    /* ── Send a message and stream the reply ───────────────── */
 
-        await streamMessage(
-            {
-                message: trimmed,
-                conversation_id: activeConversationId ?? null,
-            },
-            /* onChunk */
-            (content) => {
-                // First token after a tool: show "Summarizing…" then clear after a short delay
-                if (
-                    content &&
-                    toolsUsedInStreamRef.current.length > 0 &&
-                    !hasShownSummarizingRef.current
-                ) {
-                    hasShownSummarizingRef.current = true;
-                    setToolStatus("Summarizing…");
-                    if (summarizingTimeoutRef.current) clearTimeout(summarizingTimeoutRef.current);
-                    summarizingTimeoutRef.current = setTimeout(() => {
-                        setToolStatus(null);
-                        summarizingTimeoutRef.current = null;
-                    }, 1400);
-                }
-                setStreamingContent((prev) => prev + content);
-            },
-            /* onDone */
-            (event) => {
-                if (summarizingTimeoutRef.current) {
-                    clearTimeout(summarizingTimeoutRef.current);
-                    summarizingTimeoutRef.current = null;
-                }
-                setToolStatus(null);
+    const sendMsg = useCallback(
+        async (text: string) => {
+            const trimmed = text.trim();
+            if (!trimmed) return;
+            setError(null);
 
-                // If new conversation, update URL
-                if (!activeConversationId) {
-                    navigate(`/chat/${event.conversation_id}`, { replace: true });
-                }
+            const optimisticUserMsg: Message = {
+                id: `pending-${Date.now()}`,
+                conversation_id: activeConversationId ?? "",
+                role: "user",
+                content: trimmed,
+                timestamp: new Date().toISOString(),
+            };
+            setMessages((prev) => [...prev, optimisticUserMsg]);
+            resetStream();
+            setIsStreaming(true);
 
-                const fromBackend = (event.message as Message & { metadata?: { tools_used?: string[] } }).metadata?.tools_used;
-                const toolsUsed = fromBackend?.length
-                    ? fromBackend
-                    : toolsUsedInStreamRef.current.length
-                        ? [...toolsUsedInStreamRef.current]
-                        : undefined;
-                const assistantMessage: Message = {
-                    ...event.message,
-                    ...(toolsUsed && toolsUsed.length > 0 && { toolsUsed }),
-                };
+            const controller = new AbortController();
+            abortRef.current = controller;
+            let started = false;
 
-                setMessages((prev) => {
-                    const updated = prev.map((m) =>
-                        m.id === optimisticUserMsg.id
-                            ? { ...m, id: m.id, conversation_id: event.conversation_id }
-                            : m
-                    );
-                    return [...updated, assistantMessage];
-                });
+            await streamMessage(
+                { message: trimmed, conversation_id: activeConversationId },
+                {
+                    onStart: (event) => {
+                        started = true;
+                        streamConversationRef.current = event.conversation_id;
+                    },
+                    onChunk: (content) => {
+                        streamTextRef.current += content;
+                        setStreamingContent(streamTextRef.current);
+                    },
+                    onToolStart: (event) => {
+                        updateToolActivity((prev) => [...prev, { id: event.id, tool: event.tool, status: "running" }]);
+                    },
+                    onToolEnd: (event) => {
+                        const { type: _type, ...call } = event;
+                        const status = call.is_error ? "error" : "done";
+                        updateToolActivity((prev) =>
+                            prev.some((a) => a.id === call.id)
+                                ? prev.map((a) => (a.id === call.id ? { ...a, status, call } : a))
+                                : [...prev, { id: call.id, tool: call.tool, status, call }],
+                        );
+                    },
+                    onDone: (event) => {
+                        abortRef.current = null;
+                        if (event.message) {
+                            const reply: Message = { ...event.message, metrics: event.metrics };
+                            setMessages((prev) => [
+                                ...prev.map((m) =>
+                                    m.id === optimisticUserMsg.id ? { ...m, conversation_id: event.conversation_id } : m,
+                                ),
+                                reply,
+                            ]);
+                        }
+                        resetStream();
+                        if (!activeConversationId) {
+                            // The thread is already in state; don't refetch it when the URL changes.
+                            skipLoadRef.current = event.conversation_id;
+                            navigate(`/chat/${event.conversation_id}`, { replace: true });
+                        }
+                        refreshConversations();
+                    },
+                    onError: (detail) => {
+                        abortRef.current = null;
+                        // Nothing was saved if the stream never started (e.g. rate limited): drop the message.
+                        if (!started) setMessages((prev) => prev.filter((m) => m.id !== optimisticUserMsg.id));
+                        setError(detail);
+                        resetStream();
+                    },
+                },
+                controller.signal,
+            );
+        },
+        [activeConversationId, navigate, refreshConversations, resetStream, updateToolActivity],
+    );
 
-                setStreamingContent("");
-                setIsStreaming(false);
-
-                refreshConversations();
-            },
-            /* onError */
-            (detail) => {
-                if (summarizingTimeoutRef.current) {
-                    clearTimeout(summarizingTimeoutRef.current);
-                    summarizingTimeoutRef.current = null;
-                }
-                setError(detail);
-                setIsStreaming(false);
-                setStreamingContent("");
-                setToolStatus(null);
-            },
-            /* onToolStart */
-            (tool) => {
-                toolsUsedInStreamRef.current.push(tool);
-                let status = `Using ${tool}...`;
-                const lower = tool.toLowerCase();
-                if (lower.includes("tavily") || lower.includes("search")) {
-                    status = "Searching web…";
-                } else if (lower.includes("trend")) {
-                    status = "Checking trends…";
-                }
-                setToolStatus(status);
-            },
-            controller.signal,
-        );
-    }, [activeConversationId, navigate, refreshConversations]);
-
-    /* ── Memoised context value ────────────────────────────── */
-
-    const value = useMemo<ChatContextValue>(() => ({
-        conversations,
-        conversationsLoading,
-        activeConversationId,
-        messages,
-        messagesLoading,
-        isStreaming,
-        streamingContent,
-        toolStatus,
-        error,
-        startNewChat,
-        selectConversation,
-        sendMessage: sendMsg,
-        stopStreaming,
-        clearError,
-        refreshConversations,
-    }), [
-        conversations,
-        conversationsLoading,
-        activeConversationId,
-        messages,
-        messagesLoading,
-        isStreaming,
-        streamingContent,
-        toolStatus,
-        error,
-        startNewChat,
-        selectConversation,
-        sendMsg,
-        stopStreaming,
-        clearError,
-        refreshConversations,
-    ]);
+    const value = useMemo<ChatContextValue>(
+        () => ({
+            conversations,
+            conversationsLoading,
+            activeConversationId,
+            messages,
+            messagesLoading,
+            isStreaming,
+            streamingContent,
+            toolActivity,
+            error,
+            startNewChat,
+            selectConversation,
+            sendMessage: sendMsg,
+            stopStreaming,
+            clearError,
+            refreshConversations,
+        }),
+        [
+            conversations,
+            conversationsLoading,
+            activeConversationId,
+            messages,
+            messagesLoading,
+            isStreaming,
+            streamingContent,
+            toolActivity,
+            error,
+            startNewChat,
+            selectConversation,
+            sendMsg,
+            stopStreaming,
+            clearError,
+            refreshConversations,
+        ],
+    );
 
     return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
-}
-
-/* ── Hook ────────────────────────────────────────────────── */
-
-export function useChat(): ChatContextValue {
-    const ctx = useContext(ChatContext);
-    if (!ctx) {
-        throw new Error("useChat must be used within a ChatProvider");
-    }
-    return ctx;
 }

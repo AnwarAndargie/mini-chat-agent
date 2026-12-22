@@ -1,30 +1,20 @@
-import { useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { FileQuestion } from "lucide-react";
+import { Link } from "react-router-dom"
+import { Brand } from "@/components/brand/Brand"
+import { Button } from "@/components/ui/button"
 
 export default function NotFoundPage() {
-    const navigate = useNavigate();
-
     return (
-        <div className="flex h-screen w-full items-center justify-center bg-muted/50">
-            <Card className="w-[420px]">
-                <CardContent className="flex flex-col items-center justify-center p-8 text-center">
-                    <div className="flex h-20 w-20 items-center justify-center rounded-full bg-muted">
-                        <FileQuestion className="h-10 w-10 text-muted-foreground" />
-                    </div>
-                    <h2 className="mt-6 text-xl font-semibold">Page Not Found</h2>
-                    <p className="mt-2 text-center text-sm text-muted-foreground leading-6">
-                        The page you are looking for doesn't exist or has been moved.
-                    </p>
-                    <div className="mt-6 flex gap-2">
-                        <Button variant="outline" onClick={() => navigate(-1)}>
-                            Go Back
-                        </Button>
-                        <Button onClick={() => navigate("/")}>Go Home</Button>
-                    </div>
-                </CardContent>
-            </Card>
+        <div className="flex min-h-dvh flex-col bg-background px-6 py-6 sm:px-10">
+            <Brand />
+            <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-start justify-center">
+                <h1 className="text-5xl font-extrabold tracking-[-0.04em]">Page not found</h1>
+                <p className="mt-4 mb-7 text-lg text-muted-foreground">
+                    The address may be mistyped, or the page may have moved.
+                </p>
+                <Button asChild size="lg">
+                    <Link to="/">Back to Stringer</Link>
+                </Button>
+            </main>
         </div>
-    );
+    )
 }

@@ -12,13 +12,8 @@ export interface TokenResponse {
   user: User;
 }
 
-export interface LoginCredentials {
+/** Email and password, for both signing in and signing up */
+export interface Credentials {
   email: string;
   password: string;
-}
-
-export interface RegisterCredentials {
-  email: string;
-  password: string;
-  full_name: string;
 }

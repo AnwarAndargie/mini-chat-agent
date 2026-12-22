@@ -5,3 +5,9 @@ node_modules/
 build/
 # Environment variables
 .env
+
+# Vite build output
+dist/
+
+# TypeScript incremental build info
+*.tsbuildinfo
