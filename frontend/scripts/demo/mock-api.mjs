@@ -11,10 +11,11 @@
 import { createServer } from "node:http"
 import { randomUUID } from "node:crypto"
 import { pathToFileURL } from "node:url"
-import { scenarioFor } from "./scenarios.mjs"
+import { HISTORY, scenarioFor } from "./scenarios.mjs"
 
 const MODEL = "claude-opus-5-5"
 const WORD_DELAY_MS = 40
+const DAY_MS = 24 * 60 * 60 * 1000
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -38,9 +39,44 @@ function corsHeaders(req) {
     }
 }
 
-/** In-memory conversations and messages. */
+const userMessage = (conversationId, content, timestamp) => ({
+    id: randomUUID(), conversation_id: conversationId, role: "user", content, timestamp,
+})
+
+const toolCall = (step, i) => ({
+    id: `call_${i + 1}`, tool: step.tool, input: step.input, is_error: false,
+    sources: step.sources, trends: step.trends ?? [], duration_ms: step.ms,
+})
+
+/** The stored form of a scripted answer. */
+function assistantMessage(conversationId, scenario, { latencyMs, firstTokenMs, timestamp }) {
+    const toolCalls = scenario.tools.map(toolCall)
+    const words = scenario.answer.split(" ").length
+    return {
+        id: randomUUID(), conversation_id: conversationId, role: "assistant", content: scenario.answer, timestamp,
+        tool_calls: toolCalls,
+        metrics: {
+            provider: "anthropic", model: MODEL, latency_ms: latencyMs, time_to_first_token_ms: firstTokenMs,
+            model_calls: toolCalls.length + 1, input_tokens: 1800 + 1700 * toolCalls.length, output_tokens: 6 * words,
+            tool_calls: toolCalls.length, tool_errors: 0,
+        },
+    }
+}
+
+/** A finished conversation from some days ago. */
+function pastConversation({ question, daysAgo }) {
+    const id = randomUUID()
+    const scenario = scenarioFor(question)
+    const timestamp = new Date(Date.now() - daysAgo * DAY_MS).toISOString()
+    const firstTokenMs = scenario.tools.reduce((total, step) => total + step.ms, 0)
+    const latencyMs = firstTokenMs + WORD_DELAY_MS * scenario.answer.split(" ").length
+    const reply = assistantMessage(id, scenario, { latencyMs, firstTokenMs, timestamp })
+    return { id, title: question, created_at: timestamp, updated_at: timestamp, messages: [userMessage(id, question, timestamp), reply] }
+}
+
+/** In-memory conversations and messages; starts with a short history. */
 function createStore() {
-    const conversations = new Map()
+    const conversations = new Map(HISTORY.map(pastConversation).map((c) => [c.id, c]))
     return {
         list: () => [...conversations.values()].map(({ messages: _messages, ...c }) => c).reverse(),
         messages: (id) => conversations.get(id)?.messages ?? [],
@@ -64,17 +100,14 @@ async function streamTurn(req, res, store) {
     const emit = (event) => { if (!closed) res.write(`data: ${JSON.stringify(event)}\n\n`) }
 
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" })
-    conversation.messages.push({ id: randomUUID(), conversation_id: conversation.id, role: "user", content: message, timestamp: new Date().toISOString() })
+    conversation.messages.push(userMessage(conversation.id, message, new Date().toISOString()))
     emit({ type: "start", conversation_id: conversation.id, conversation_created: created })
 
     const started = Date.now()
-    const toolCalls = []
     for (const [i, step] of scenario.tools.entries()) {
-        const id = `call_${i + 1}`
-        emit({ type: "tool_start", id, tool: step.tool })
+        const call = toolCall(step, i)
+        emit({ type: "tool_start", id: call.id, tool: call.tool })
         await sleep(step.ms)
-        const call = { id, tool: step.tool, input: step.input, is_error: false, sources: step.sources, duration_ms: step.ms }
-        toolCalls.push(call)
         emit({ type: "tool_end", ...call })
     }
 
@@ -86,18 +119,12 @@ async function streamTurn(req, res, store) {
         await sleep(WORD_DELAY_MS)
     }
 
-    const metrics = {
-        provider: "anthropic", model: MODEL, latency_ms: Date.now() - started, time_to_first_token_ms: firstTokenMs,
-        model_calls: toolCalls.length + 1, input_tokens: 1800 + 1700 * toolCalls.length, output_tokens: 6 * words.length,
-        tool_calls: toolCalls.length, tool_errors: 0,
-    }
-    const reply = {
-        id: randomUUID(), conversation_id: conversation.id, role: "assistant", content: scenario.answer,
-        timestamp: new Date().toISOString(), tool_calls: toolCalls, metrics,
-    }
+    const reply = assistantMessage(conversation.id, scenario, {
+        latencyMs: Date.now() - started, firstTokenMs, timestamp: new Date().toISOString(),
+    })
     conversation.messages.push(reply)
     conversation.updated_at = reply.timestamp
-    emit({ type: "done", conversation_id: conversation.id, conversation_created: created, message_id: reply.id, message: reply, metrics })
+    emit({ type: "done", conversation_id: conversation.id, conversation_created: created, message_id: reply.id, message: reply, metrics: reply.metrics })
     res.end()
 }
 
