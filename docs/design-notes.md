@@ -68,8 +68,10 @@ A tool is a name, a description, a Pydantic input model and an async function re
 for the model plus structured `Source`s (title, URL, publisher, date) for the UI. Both providers build their
 tool schemas from these declarations, so the providers cannot drift apart.
 
-Sources travel separately from the text the model reads. The UI renders them as numbered cards, stores them with
-the reply so they survive a reload, and the evals use them to check citations (see below).
+Sources travel separately from the text the model reads. The UI lists them beside the answer and ties each
+inline citation to its entry. They are stored with the reply so they survive a reload, and the evals use them to
+check citations (see below). Trending searches travel the same way, as ranked terms with volumes, which is what
+the UI charts.
 
 A tool is only offered when its backend is configured, and the MCP tools only when the server advertises them.
 The model never sees a tool that will certainly fail. If the MCP server goes down mid-session, the call

@@ -19,18 +19,26 @@ tools, streams a short answer and cites every source.
 ![Supabase](https://img.shields.io/badge/Supabase-3FCF8E?style=flat-square&logo=supabase&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
 
-![Stringer answering "What's trending in the US right now, and why?" with a tool timeline, cited sources and turn metrics](docs/demo/stringer-demo.gif)
+![Stringer answering "What's trending in the US right now, and why?" with its research steps, a trends chart, cited sources and run details](docs/demo/stringer-demo.gif)
 
-<sub>Recorded against the bundled mock API (`npm run demo:record`); sources in the recording are placeholders.</sub>
+<table>
+  <tr>
+    <td width="76%"><img src="docs/screenshots/compare-dark.png" alt="Two countries' trending searches charted side by side, in the dark theme" /></td>
+    <td width="24%"><img src="docs/screenshots/phone-answer.png" alt="The same kind of answer on a phone" /></td>
+  </tr>
+</table>
+
+<sub>Recorded against the bundled mock API (`npm run demo:record`, `npm run demo:screenshots`); the headlines, outlets and numbers shown are sample data.</sub>
 
 </div>
 
 ## What it does
 
 You ask *"What's trending in the US right now, and why?"*. Stringer decides which tools it needs, calls them
-(several at once when it can) and shows each call as it happens. Then it streams an answer with inline
-citations and a numbered list of sources. Under each reply you see the model, the latency, the time to first
-token and the token counts. Questions that need no live data are answered directly, without tools.
+(several at once when it can) and shows each call as it happens. Trending searches appear as a chart as soon as
+they arrive, one per country when you compare. Then it streams an answer whose citations match a numbered list of
+sources beside it, along with the model, the latency, the time to first token and the token counts. Questions
+that need no live data are answered directly, without tools.
 
 Behind the UI is a FastAPI service running a tool-using agent on **Claude** (Anthropic SDK) or **Gemini**
 (LangGraph). Its tools are Tavily web search and a self-hosted **MCP server** for Google News and Trends. Users
@@ -60,15 +68,18 @@ and conversations live in Supabase, isolated with Postgres row-level security.
   async and goes through RLS. Messages are rate limited per user, with `429` and `Retry-After`. Request IDs and
   JSON logs give observability. Containers run as non-root with health checks, and a Render blueprint is
   included.
-- **Tested offline.** 125 backend tests drive the real Anthropic SDK and MCP client against in-memory
-  transports, with no network or keys. CI runs ruff, pytest, the MCP server's tests, ESLint, the TypeScript build
-  and the Docker builds.
+- **An interface built for evidence.** Citations are chips that preview their source and light it up in the list.
+  Tool results render as they land, and finished replies stay mounted, so nothing jumps while you read. Light and
+  dark themes, phone layout, keyboard focus and reduced motion are all covered.
+- **Tested offline.** 132 backend tests drive the real Anthropic SDK and MCP client against in-memory
+  transports, with no network or keys. CI runs ruff, pytest, the MCP server's tests, ESLint, Vitest, the
+  TypeScript build and the Docker builds.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI[React UI<br/>tool timeline · sources · metrics] -- "SSE /chat/message/stream" --> API
+    UI[React UI<br/>research steps · charts · sources] -- "SSE /chat/message/stream" --> API
 
     subgraph Backend [FastAPI]
         API[Routers] --> MW[JWT verify · rate limit<br/>request id]
@@ -180,9 +191,9 @@ private network, as in the compose file and the Render blueprint.
 
 ```bash
 cd backend  && ruff check . && ruff format --check . && pytest     # API
-cd frontend && npm run lint && npm run build                        # UI
+cd frontend && npm run lint && npm test && npm run build            # UI
 cd backend  && python -m evals.run --category trends               # evals (real model calls)
-cd frontend && npm run demo:record                                  # re-record the README demo
+cd frontend && npm run demo:record && npm run demo:screenshots      # README demo and screenshots
 ```
 
 ## Project structure
@@ -200,10 +211,10 @@ backend/
   evals/               golden dataset, scorers, judge, runner
   tests/               pytest suite (SDKs on in-memory transports)
 frontend/
-  src/                 React UI: SSE client, tool timeline, sources, metrics
-  scripts/demo/        mock API and demo recorder
+  src/                 React UI: SSE client, answers with charts, citations and sources
+  scripts/demo/        mock API, demo recorder, screenshots
 google-news-trends-mcp/  vendored FastMCP server (news & trends tools)
-docs/                    design notes, demo recording
+docs/                    design notes, demo recording, screenshots
 render.yaml              deploy blueprint
 ```
 
